@@ -399,20 +399,21 @@ partition data that breaks them, whichever tool wrote it.
 
 ### The reference systems
 
-[`systems/`](../systems/README.md) has four systems that the schema validates. `amp_a`, `amp_b` and `amp_d`
-derive with the XMLs of the Icicle Kit (`icicle`, `icicle_es`; the video kit does not configure MMUART2 and
-MMUART3, which they use); `amp_c` is a prod system with an XML of its own (`icicle_amp_c`: the L2, the AMP
-contexts and the locked PMP tables of `amp_c`). Their window sizes are example data that fit together into the
-LIM; they are not measured. The XMLs of the boards configure 4 ways of LIM (512 KiB), too few for them, so
-`amp_a` and `amp_b` override the L2 with the split at reset (1 way of cache, 15 of LIM) and `amp_d` with 4 ways
-of cache and 12 of LIM; the XML of `amp_c` sets 1 way of cache and 15 of LIM itself.
+[`systems/`](../systems/README.md) has four systems that the schema validates. `amp_a` and `amp_b` derive with
+the XMLs of the Icicle Kit (`icicle`, `icicle_es`; the video kit does not configure MMUART2 and MMUART3, which they
+use); `amp_c` is a prod system with an XML of its own (`icicle_amp_c`: the L2, the AMP contexts and the locked PMP
+tables of `amp_c`), and `amp_d` a dev system with an XML of its own (`icicle_amp_d`: the L2, the way masks of its
+cache partitioning and the AMP contexts, no PMP entry). Their window sizes are example data that fit together into
+the LIM; they are not measured. The XMLs of the boards configure 4 ways of LIM (512 KiB), too few for them, so
+`amp_a` and `amp_b` override the L2 with the split at reset (1 way of cache, 15 of LIM); the XML of `amp_c` sets
+1 way of cache and 15 of LIM itself, that of `amp_d` 4 ways of cache and 12 of LIM.
 
 | System | E51 (hart 0) | U54 (harts 1 to 4) |
 |---|---|---|
 | `amp_a` | light, `u` (monitor, watchdog, log) | hart 1 light-tasking `m` (real-time core); harts 2 to 4 one SMP partition, embedded, `u` |
 | `amp_b` | light-tasking, `u` | hart 1 light `u`; harts 2 to 4 SMP light-tasking `u` |
 | `amp_c` | embedded, `u` | harts 1 to 4 each a partition of its own, `u`: light, light-tasking, embedded, embedded (ten domains: M and U mode of each of the five harts; the E51 has U mode and no S mode, the U54 has S mode, which is not counted) |
-| `amp_d` | none (the E51 stays with the boot loader) | harts 1 and 2 SMP embedded `u`; harts 3 and 4 SMP light `m`; an L2 override with cache partitioning |
+| `amp_d` | none (the E51 stays with the boot loader) | harts 1 and 2 SMP embedded `u`; harts 3 and 4 SMP light `m`; cache partitioning in the way masks of its XML |
 
 ### Standalone presets
 
@@ -505,7 +506,7 @@ either field the same way and names it as a known defect; any other value there 
 pinned commit on every reference XML and compares each of its `LIBERO_SETTING_*` defines with the value
 of the reader: the registers of the core sections, the memory elements and the design information. A
 difference fails unless `tools/mchp_diff/exceptions.yaml` admits it with whose defect it is and the
-reason; the list is empty, every overlapping value of the four XMLs agrees.
+reason; the list is empty, every overlapping value of the six XMLs agrees.
 
 **Untrusted input.** The reader refuses a document type or entity declaration before the parser sees the
 file (`GEN-E041`), so no entity is expanded.
@@ -513,13 +514,14 @@ file (`GEN-E041`), so no entity is expanded.
 ### Reference XMLs
 
 Each board directory has the XML of its design, unchanged; where an imported one comes from is in
-[`PROVENANCE.md`](../PROVENANCE.md). `icicle_amp_c` is the project owner's own Icicle design, exported with
-pfsoc_mss from the `.cfg` next to it.
+[`PROVENANCE.md`](../PROVENANCE.md). `icicle_amp_c` and `icicle_amp_d` are the project owner's own Icicle
+design, each exported with pfsoc_mss from the `.cfg` next to it.
 
 | Board | File | Format | Libero | Part |
 |---|---|---|---|---|
 | [`icicle`](boards/icicle/README.md) | `ICICLE_MSS_mss_cfg.xml` | 0.6.8 | 2024.2 | MPFS250T |
 | [`icicle_amp_c`](boards/icicle_amp_c/README.md) | `amp_c_mss_cfg.xml` | 0.6.8 | 2026.1 | MPFS250T_ES |
+| [`icicle_amp_d`](boards/icicle_amp_d/README.md) | `amp_d_mss_cfg.xml` | 0.6.8 | 2026.1 | MPFS250T_ES |
 | [`icicle_es`](boards/icicle_es/README.md) | `ICICLE_MSS_mss_cfg.xml` | 0.6.5 | 2022.2 | MPFS250T_ES |
 | [`icicle_es_pmp_demo`](boards/icicle_es_pmp_demo/README.md) | `ICICLE_MSS_mss_cfg.xml` | 0.5.3 | 2021.1 | MPFS250T_ES |
 | [`video_kit`](boards/video_kit/README.md) | `MSS_video-kit_mss_cfg.xml` | 0.6.8 | 2023.2 | MPFS250TS |
@@ -756,7 +758,10 @@ share no peripheral needs no rule: `system.yaml` gives each peripheral, the cons
 
 With the XMLs of the boards the reference systems would be refused for prod: the open, locked entry 0 of the
 U54 harts lets every partition reach everything and hides the generated allow list (`GEN-E105`, `GEN-E124` to
-`GEN-E126`). `amp_a`, `amp_b` and `amp_d` are dev systems and derive, with these findings as notes. `amp_c` is a
+`GEN-E126`). `amp_a` and `amp_b` are dev systems and derive, with these findings as notes. `amp_d` is a dev
+system with its own XML ([`icicle_amp_d`](boards/icicle_amp_d/README.md): the contexts of `amp_c`, empty PMP
+tables), on which it derives without a finding: the PMP is not applied in dev, and the checks of the generated
+allow list find nothing for the U partition `app`. `amp_c` is a
 prod system and derives with its own XML ([`icicle_amp_c`](boards/icicle_amp_c/README.md): no locked entry on
 the E51 of the monitor, the locked barrier of each context, 9 and 10 entries, and the generated allow list of 4 to 6 entries
 per hart, at most 16), with warnings only: the same context from M mode (`GEN-E128`), the watchdogs WDOG3 and
@@ -804,9 +809,9 @@ notes for a dev system.
 
 The XMLs of the boards leave every MPU open (`MODE` `0x1F`, all address bits set, on every entry): for the nine
 masters other than the SCB that is `GEN-E144` and `GEN-E145` (`GEN-E143` for a master a partition owns), notes
-for the dev reference systems `amp_a`, `amp_b` and `amp_d` and refusals for a prod system on those XMLs. The XML of
-`amp_c` passes: one NAPOT entry of 4 KiB without a right on GEM0, USB and MMC each, every other entry off, the SCB
-open.
+for the dev reference systems `amp_a` and `amp_b` and refusals for a prod system on those XMLs. The XMLs of
+`amp_c` and `amp_d` pass: one NAPOT entry of 4 KiB without a right on GEM0, USB and MMC each, every other entry off,
+the SCB open.
 
 **The way masks.** `mss_memory_map/cache` has a mask per master (the DMA, the AXI4 slave ports 0 to 3, and the
 data and instruction caches of the E51 and the U54 harts), which Microchip's `config_l2_cache()` writes. A mask is
@@ -818,8 +823,9 @@ given, is the policy the masks must implement, and it is checked like the PMP (e
 the cache ways in the data and instruction mask of each hart it names must be its ways (`GEN-E146`), and harts of
 different partitions must share no cache way in their masks (`GEN-E147`; the DMA and the AXI4 ports, which serve
 every partition, are not compared). The masks of the XMLs of the boards give every master the cache ways 0 to 7
-(`0xFF`; `0xF0FF` in the PMP demo, whose ways 12 to 15 are LIM), so `amp_d`, which partitions them, has
-`GEN-E146` and `GEN-E147` as notes; `amp_c`'s XML gives every master its one cache way.
+(`0xFF`; `0xF0FF` in the PMP demo, whose ways 12 to 15 are LIM), so `amp_d`'s description, which partitions them,
+has `GEN-E146` and `GEN-E147` as notes on them; `amp_d`'s own XML implements its partitioning (ways 0 and 1 for
+harts 1 and 2, ways 2 and 3 for harts 3 and 4) and passes. `amp_c`'s XML gives every master its one cache way.
 
 ## Independent checker of the PMP
 

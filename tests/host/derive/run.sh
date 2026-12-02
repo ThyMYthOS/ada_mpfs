@@ -21,9 +21,9 @@
 #     the monitor, whose M mode the checks do not report and whose U mode they check.
 #   - test_mpu.py: the MPU of each DMA master decoded (the entries of MSS TRM Table 3-40, bits 8:0 of the
 #     address hardwired, TOR and NA4 off), the open MPUs of the XMLs of the boards and the closed ones of
-#     amp_c's, the security profiles (notes in dev, errors in prod), the owner of a master by its peripheral,
-#     l2.cache_partitioning against the way masks (amp_d), and a negative case for every code of the MPU and
-#     the cache partitioning (GEN-E140 on).
+#     amp_c's and amp_d's, the security profiles (notes in dev, errors in prod), the owner of a master by its
+#     peripheral, l2.cache_partitioning against the way masks (amp_d with its own XML and with the Icicle Kit's),
+#     and a negative case for every code of the MPU and the cache partitioning (GEN-E140 on).
 #
 # Needs the merged SVD (tools/svd.py ensure rebuilds it if it is missing or stale, which needs svdtools),
 # PyYAML and jsonschema, no toolchain. Exits non-zero on any failure.

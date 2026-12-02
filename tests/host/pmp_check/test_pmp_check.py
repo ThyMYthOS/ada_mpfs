@@ -8,7 +8,8 @@ Every case derives a system with config/gen/mpfs_gen (without raising, so that a
 too), writes the check input (system_json.py), runs the checker on it and asserts that both report the same
 findings: the same multiset of (severity, code, path) over the codes the checker evaluates (COVERED), and so
 the same verdict. The cases: the reference systems with their XMLs and with the XML of the PMP demo, as dev
-and as prod, with 16 and 8 entries; one case per rule that makes it fire in both; 1000 configurations drawn
+and as prod, with 16 and 8 entries (amp_d also on the XMLs of the Icicle Kit and the PMP demo, its L2 as an
+override); one case per rule that makes it fire in both; 1000 configurations drawn
 from a seeded generator of random PMP tables, contexts, profiles, monitors, MPU entries, owners of DMA
 masters, way masks and cache partitionings; the reader of the check input refusing a malformed one; and the
 command line `derive --check-json`.
@@ -37,6 +38,7 @@ from gen_ada import svdread
 from harness import case, finish
 from mpfs_gen import checks, derive, pmp, system_json, target, xml_reader, yaml_reader
 from mpfs_gen.derive import contexts, plic, waymask
+from mpfs_gen.model import L2Ways
 
 # The SVD is read for the PLIC sources by every derivation; read once here, so that 1000 derivations are quick.
 plic.plic_sources = functools.cache(plic.plic_sources)
@@ -74,6 +76,16 @@ covered: set[str] = set()
 
 def xml_of(system, path):
     return CONFIGS[derive.xml_of(system, path).parent.name]
+
+
+def on_boards(name):
+    """The reference system <name> for the XMLs of the boards: amp_d without its own XML and with the L2 of that
+    XML (4 ways of cache, 12 of LIM) as an override, which its windows need; amp_a and amp_b as they are."""
+    system = SYSTEMS[name][1]
+    if name != "amp_d":
+        return system
+    l2 = dataclasses.replace(system.l2, ways=L2Ways(4, 12, 0), reason="the L2 of its own XML")
+    return dataclasses.replace(system, board="icicle", xml=None, l2=l2)
 
 
 def edited(config, changes):
@@ -210,9 +222,19 @@ def _():
                 _, refused = agree(as_profile(system, profile), xml_of(system, path), entries,
                                    f"{name}-{profile}-{entries}")
                 verdicts[(name, profile, entries)] = refused
+    # amp_d on the XML of the Icicle Kit, its L2 as an override
+    icicle = CONFIGS["icicle"]
+    for profile in ("dev", "prod"):
+        for entries in (16, 8):
+            _, refused = agree(as_profile(on_boards("amp_d"), profile), icicle, entries,
+                               f"amp_d-icicle-{profile}-{entries}")
+            verdicts[("amp_d-icicle", profile, entries)] = refused
     # dev never refuses for the PMP; the XMLs of the Icicle Kit refuse every prod system (the open locked entry 0)
     assert not any(v for (_, profile, _), v in verdicts.items() if profile == "dev"), verdicts
-    assert all(verdicts[(n, "prod", e)] for n in ("amp_a", "amp_b", "amp_d") for e in (16, 8)), verdicts
+    assert all(verdicts[(n, "prod", e)] for n in ("amp_a", "amp_b", "amp_d-icicle") for e in (16, 8)), verdicts
+    # amp_d (dev) with its own XML: no finding on either side
+    path, system = SYSTEMS["amp_d"]
+    assert agree(system, xml_of(system, path), name="amp_d") == (collections.Counter(), False)
     # amp_c passes with its 16 entries per hart, not with the 8 of QEMU
     assert not verdicts[("amp_c", "prod", 16)] and verdicts[("amp_c", "prod", 8)], verdicts
 
@@ -230,11 +252,11 @@ def _():
       "findings")
 def _():
     demo = CONFIGS["icicle_es_pmp_demo"]
-    for name, (_, system) in SYSTEMS.items():
+    for name in SYSTEMS:
         if name == "amp_c":
             continue    # its L2 and windows need its own XML
         for profile in ("dev", "prod"):
-            agree(as_profile(system, profile), demo, name=f"{name}-demo-{profile}")
+            agree(as_profile(on_boards(name), profile), demo, name=f"{name}-demo-{profile}")
     _, refused = agree(DEMO, demo, name="pmp_demo")
     assert refused, "the demo's deny-all hides the allow list of U mode"
 
@@ -360,10 +382,10 @@ def _():
 
 
 @case("GEN-E146, GEN-E147: amp_d's cache partitioning against the masks of the Icicle Kit (notes in dev, errors in "
-      "prod); masks that implement it pass")
+      "prod); masks that implement it pass, those of amp_d's own XML too")
 def _():
-    path, amp_d = SYSTEMS["amp_d"]
-    icicle = xml_of(amp_d, path)
+    amp_d = on_boards("amp_d")
+    icicle = CONFIGS["icicle"]
     found, _ = expect("GEN-E146", amp_d, icicle, name="amp_d-E146")
     assert {code for _, code, _ in found} >= {"GEN-E146", "GEN-E147"}
     found, _ = expect("GEN-E147", as_profile(amp_d, "prod"), icicle, name="amp_d-E147")
@@ -374,6 +396,10 @@ def _():
             set_way_mask(changes, master, mask)
     found, _ = agree(amp_d, edited(icicle, changes), name="amp_d-partitioned")
     assert not {code for _, code, _ in found} & {"GEN-E146", "GEN-E147"}, found
+    path, own = SYSTEMS["amp_d"]
+    for profile in ("dev", "prod"):
+        found, _ = agree(as_profile(own, profile), xml_of(own, path), name=f"amp_d-own-{profile}")
+        assert not {code for _, code, _ in found} & {"GEN-E146", "GEN-E147"}, found
 
 
 @case("GEN-E140 to GEN-E142: TOR and NA4 entries, a NAPOT entry with a clear bit among bits 8:0, an entry beyond "

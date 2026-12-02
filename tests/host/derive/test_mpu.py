@@ -11,7 +11,9 @@ A case changes the XML in the model (fields of registers, the value of the regis
 does) or the description. The XML of the Icicle Kit has every MPU open; most cases close them all first
 (mpu_off) and open what they test. The PMP of that XML fails the checks of a prod system, so the cases of the
 rules take a dev system and compare the notes of the MPU and the cache partitioning (checks.SEPARATION_CODES);
-the prod cases take amp_c with its own XML, whose PMP passes."""
+the prod cases take amp_c with its own XML, whose PMP passes. amp_d's own XML has the MPU of amp_c's and the way
+masks of its cache partitioning; its description on the XML of the Icicle Kit (its L2 as an override) is the case of
+masks that do not partition the cache."""
 import dataclasses
 import sys
 from pathlib import Path
@@ -22,7 +24,7 @@ sys.path[:0] = [str(HERE.parent / "gen_ada"), str(ROOT / "config" / "gen"), str(
 
 from gen_ada import svdread
 from harness import case, finish
-from mpfs_gen import checks, derive, target, xml_reader, yaml_reader
+from mpfs_gen import checks, derive, model, target, xml_reader, yaml_reader
 from mpfs_gen.checks import DerivationError
 from mpfs_gen.derive import mpu, waymask
 
@@ -35,6 +37,8 @@ ICICLE = CONFIGS["icicle"]
 AMP_C_PATH = ROOT / "systems" / "amp_c" / "system.yaml"
 AMP_C = yaml_reader.read(AMP_C_PATH)
 AMP_C_XML = CONFIGS["icicle_amp_c"]
+AMP_D = yaml_reader.read(ROOT / "systems" / "amp_d" / "system.yaml")
+AMP_D_XML = CONFIGS["icicle_amp_d"]
 CACHE = "mss_memory_map/cache"
 R, W, X, L = 0x01, 0x02, 0x04, 0x80
 OFF, TOR, NA4, NAPOT = 0x00, 0x08, 0x10, 0x18
@@ -159,7 +163,7 @@ def _():
 
 
 @case("the reference XMLs: the boards open every MPU (all masters reach the whole space, the SCB bypasses its "
-      "MPU); amp_c's XML has three NAPOT entries without a right and passes, also in prod; "
+      "MPU); the XMLs of amp_c and amp_d have three NAPOT entries without a right and pass, amp_c's also in prod; "
       "MEM_CONFIGS_ENABLED.MPU is shown, not relied upon")
 def _():
     for board in ("icicle", "icicle_es", "video_kit", "icicle_es_pmp_demo"):
@@ -173,14 +177,19 @@ def _():
         assert "GEN-E143 mss_memory_map/mpu_gem0: GEM0, owned by 'a', reaches [0x0, " in message
         assert "mpu_scb" not in message and d.mpu.master("scb").bypass
         assert d.mpu.enabled == (board == "icicle_es_pmp_demo")
-    got, message, d = separation(AMP_C, AMP_C_XML)
-    assert got == [] and AMP_C.security_profile == "prod" and d.errors == ()
-    assert d.mpu.enabled and [len(m.reach()) for m in d.mpu.masters] == [0, 0, 0, 0, 0, 0, 0, 0, 8, 0]
-    used = {m.master: [(e.index, e.mode, e.region, e.rights) for e in m.table if e.mode != "OFF"]
-            for m in d.mpu.masters if m.master in ("gem0", "usb", "mmc")}
-    assert used == {"gem0": [(0, "NAPOT", (0xE000_0000, 0xE000_0FFF), "---")],
-                    "usb": [(0, "NAPOT", (0xC000_0000, 0xC000_0FFF), "---")],
-                    "mmc": [(0, "NAPOT", (0x14_0000_0000, 0x14_0000_0FFF), "---")]}, used
+    assert AMP_C.security_profile == "prod" and AMP_D.security_profile == "dev"
+    tables = []
+    for sys_, config in ((AMP_C, AMP_C_XML), (AMP_D, AMP_D_XML)):
+        got, message, d = separation(sys_, config)
+        assert got == [] and d.errors == () and d.notes == (), (config.source, got, d.errors, d.notes)
+        assert d.mpu.enabled and [len(m.reach()) for m in d.mpu.masters] == [0, 0, 0, 0, 0, 0, 0, 0, 8, 0]
+        used = {m.master: [(e.index, e.mode, e.region, e.rights) for e in m.table if e.mode != "OFF"]
+                for m in d.mpu.masters if m.master in ("gem0", "usb", "mmc")}
+        assert used == {"gem0": [(0, "NAPOT", (0xE000_0000, 0xE000_0FFF), "---")],
+                        "usb": [(0, "NAPOT", (0xC000_0000, 0xC000_0FFF), "---")],
+                        "mmc": [(0, "NAPOT", (0x14_0000_0000, 0x14_0000_0FFF), "---")]}, used
+        tables.append([[e.value for e in m.table] for m in d.mpu.masters])
+    assert tables[0] == tables[1], "amp_d's XML has the MPU of amp_c's"
 
 
 @case("the profiles: the MPU is in the derived system and the check input in both; its findings are notes in dev "
@@ -270,10 +279,13 @@ def _():
 
 
 @case("GEN-E146, GEN-E147: l2.cache_partitioning against the way masks of the XML; amp_d with the XML of the "
-      "Icicle Kit, whose masks give every master the cache ways 0 to 7")
+      "Icicle Kit (its L2 as an override), whose masks give every master the cache ways 0 to 7; amp_d with its own "
+      "XML, whose masks implement the partitioning")
 def _():
-    amp_d = yaml_reader.read(ROOT / "systems" / "amp_d" / "system.yaml")
-    got, message, _ = separation(amp_d, ICICLE)
+    l2 = dataclasses.replace(AMP_D.l2, ways=model.L2Ways(4, 12, 0), reason="the L2 of its own XML")
+    amp_d = dataclasses.replace(AMP_D, board="icicle", xml=None, l2=l2)
+    got, message, d = separation(amp_d, ICICLE)
+    assert d.errors == (), d.errors
     codes = [c for sev, c in got if sev == "note"]
     assert codes.count("GEN-E146") == 8 and codes.count("GEN-E147") == 4, got
     assert "GEN-E146 mss_memory_map/cache/WAY_MASK_U54_1_DCACHE: cache ways [0, 1, 2, 3, 4, 5, 6, 7]; " \
@@ -298,6 +310,14 @@ def _():
     prod = dataclasses.replace(amp_d, security_profile="prod")
     got, _, _ = separation(prod, edited(config, {(CACHE, "WAY_MASK_U54_2_DCACHE", "WAY_MASK_2"): 1}))
     assert ("error", "GEN-E146") in got and ("error", "GEN-E147") in got, got
+    # amp_d with its own XML: the masks are those of the partitioning, nothing in dev or in prod; a hart of rt
+    # given way 1 of app in the XML: GEN-E146 for that master, GEN-E147 for both harts of app
+    expect([], AMP_D, AMP_D_XML)
+    expect([], dataclasses.replace(AMP_D, security_profile="prod"), AMP_D_XML)
+    expect(["GEN-E146", "GEN-E147", "GEN-E147"], AMP_D,
+           edited(AMP_D_XML, {(CACHE, "WAY_MASK_U54_3_ICACHE", "WAY_MASK_1"): 1}),
+           "WAY_MASK_U54_3_ICACHE: cache ways [1, 2, 3]; l2.cache_partitioning.u54_3 gives [2, 3]",
+           "hart 1 ('app') and hart 3 ('rt') share the cache ways [1]")
 
 
 @case("every code of the MPU and the cache partitioning has a negative case, and the codes are in the table of "

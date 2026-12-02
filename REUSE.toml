@@ -199,6 +199,14 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Manuel Stahl <thymythos@googlemail.com>"
 SPDX-License-Identifier = "Apache-2.0"
 
+# The MSS Configurator configuration of the reference system amp_d and the XML exported from it: the
+# project owner's own Icicle design; neither format has a place for a header.
+[[annotations]]
+path = ["config/boards/icicle_amp_d/amp_d.cfg", "config/boards/icicle_amp_d/amp_d_mss_cfg.xml"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Manuel Stahl <thymythos@googlemail.com>"
+SPDX-License-Identifier = "Apache-2.0"
+
 # JSON has no comments: the schema of system.yaml, which the configuration generator reads, carries
 # the licence of the generator here.
 [[annotations]]

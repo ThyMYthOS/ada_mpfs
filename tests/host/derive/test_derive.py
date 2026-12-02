@@ -4,8 +4,10 @@
 # @verifies GEN-006, GEN-007, GEN-008, GEN-009, GEN-018
 """config/gen/mpfs_gen/derive: the derived systems of the four reference systems with the reference XMLs, the
 clocks recomputed from the MSS PLL, the L2, the placement, CPU_To_Hart, the PLIC, the peripheral bits, and a
-negative case for every code of the derivations. Needs the merged SVD (tools/svd.py ensure). amp_a, amp_b and
-amp_d take the XMLs of the boards; amp_c needs the L2 of its own XML (config/boards/icicle_amp_c: 15 ways of LIM).
+negative case for every code of the derivations. Needs the merged SVD (tools/svd.py ensure). amp_a and amp_b take
+the XMLs of the boards; amp_c and amp_d have their own (config/boards/icicle_amp_c: 15 ways of LIM;
+config/boards/icicle_amp_d: 12 ways of LIM and the way masks of its cache partitioning). amp_d is also taken on the
+XMLs of the boards, with its L2 as an override (on_boards).
 
 A negative case changes the XML in the model (fields of registers, the value of the register recomputed as
 the reader does) or the description, and expects exactly the codes it names. The reference systems are taken
@@ -24,7 +26,7 @@ sys.path[:0] = [str(HERE.parent / "gen_ada"), str(ROOT / "config" / "gen"), str(
 
 from gen_ada import svdread
 from harness import case, finish, raises
-from mpfs_gen import checks, derive, target, xml_reader, yaml_reader
+from mpfs_gen import checks, derive, model, target, xml_reader, yaml_reader
 from mpfs_gen.checks import DerivationError
 from mpfs_gen.derive import clocks, placement, plic
 from mpfs_gen.model import Xml
@@ -36,6 +38,7 @@ XMLS = {p.parent.name: p for p in sorted(BOARDS.glob("*/*.xml"))}
 CONFIGS = {board: xml_reader.read(path, SVD) for board, path in XMLS.items()}
 ICICLE = CONFIGS["icicle"]
 AMP_C = CONFIGS["icicle_amp_c"]
+AMP_D = CONFIGS["icicle_amp_d"]
 REFERENCE = ("amp_a", "amp_b", "amp_c", "amp_d")
 CLOCKS = "mss_clocks/clocks"
 PLL = "mss_clocks/mss_pll"
@@ -71,8 +74,20 @@ def system(name):
 
 
 def config_of(name):
-    """The XML a reference system is derived with here: its own for amp_c, the Icicle Kit's for the others."""
-    return AMP_C if name == "amp_c" else ICICLE
+    """The XML a reference system is derived with here: its own for amp_c and amp_d, the Icicle Kit's for the
+    others."""
+    return {"amp_c": AMP_C, "amp_d": AMP_D}.get(name, ICICLE)
+
+
+def on_boards(name):
+    """The reference system <name> (dev) for the XMLs of the boards: amp_d without its own XML and with the L2 of
+    that XML (4 ways of cache, 12 of LIM) as an override, which its windows need; the others as they are."""
+    sys_ = system(name)
+    if name != "amp_d":
+        return sys_
+    l2 = dataclasses.replace(sys_.l2, ways=model.L2Ways(4, 12, 0),
+                             reason="two cache ways for each of the two SMP partitions")
+    return dataclasses.replace(sys_, board="icicle", xml=None, l2=l2)
 
 
 def text(description):
@@ -128,13 +143,14 @@ def cli(*args):
 # --- positive cases -------------------------------------------------------------------------------------------
 
 @case("the clocks of every reference XML recomputed from the MSS PLL equal those of the XML (at most 1 ppm); the "
-      "PMP demo and amp_c have their VCO at 4800 MHz")
+      "PMP demo, amp_c and amp_d have their VCO at 4800 MHz")
 def _():
-    assert sorted(CONFIGS) == ["icicle", "icicle_amp_c", "icicle_es", "icicle_es_pmp_demo", "video_kit"]
+    assert sorted(CONFIGS) == ["icicle", "icicle_amp_c", "icicle_amp_d", "icicle_es", "icicle_es_pmp_demo",
+                               "video_kit"]
     for board, config in CONFIGS.items():
         c, found = clocks.derive(config)
         assert found == [], (board, found)
-        vco = 4800 if board in ("icicle_es_pmp_demo", "icicle_amp_c") else 2400
+        vco = 4800 if board in ("icicle_es_pmp_demo", "icicle_amp_c", "icicle_amp_d") else 2400
         assert (c.reference, c.vco, c.system, c.cpu, c.axi, c.ahb) == (
             125 * MHZ, vco * MHZ, 600 * MHZ, 600 * MHZ, 300 * MHZ, 150 * MHZ), board
         assert (c.rtc_toggle, c.rtc_period) == (1 * MHZ, 125), board
@@ -161,20 +177,27 @@ def _():
              "MSS_COREPLEX_CPU_CLK", "1.002 ppm")
 
 
-@case("amp_a, amp_b and amp_d derive with the XMLs of the Icicle Kit and of the PMP demo, amp_c with its own; the "
-      "video kit configures too few MMUARTs; amp_c does not fit the 512 KiB of LIM of the boards' XMLs")
+@case("amp_a, amp_b and amp_d (with its L2 as an override) derive with the XMLs of the Icicle Kit and of the PMP "
+      "demo, amp_c and amp_d with their own, amp_d without a finding; the video kit configures too few MMUARTs; "
+      "amp_c and amp_d do not fit the 512 KiB of LIM of the boards' XMLs, and their XMLs are pinned")
 def _():
+    boards = ("icicle", "icicle_es", "icicle_es_pmp_demo")
     for name in REFERENCE:
-        boards = ("icicle_amp_c",) if name == "amp_c" else ("icicle", "icicle_es", "icicle_es_pmp_demo")
-        for board in boards:
-            d = derive.derive(system(name), CONFIGS[board], SVD)
+        own = {"amp_c": ("icicle_amp_c",), "amp_d": ("icicle_amp_d",)}.get(name, ())
+        for sys_, board in [(system(name), b) for b in own] + \
+                [(on_boards(name), b) for b in boards if name != "amp_c"]:
+            d = derive.derive(sys_, CONFIGS[board], SVD)
             assert d.xml_sha256 == CONFIGS[board].sha256
             assert placement.check(d.windows, d.memories, {p.name: p.harts for p in d.partitions}) == []
         if name != "amp_c":
-            got, _ = codes_of(system(name), CONFIGS["video_kit"])
+            got, _ = codes_of(on_boards(name), CONFIGS["video_kit"])
             assert set(got) == {"GEN-E084"}, (name, got)
-    unpinned = dataclasses.replace(system("amp_c"), xml=None)
-    assert codes_of(unpinned, ICICLE)[0] == ["GEN-E076"], codes_of(unpinned, ICICLE)
+    d = derive.derive(system("amp_d"), AMP_D, SVD)
+    assert (d.errors, d.warnings, d.notes) == ((), (), ()), (d.errors, d.warnings, d.notes)
+    for name in ("amp_c", "amp_d"):
+        unpinned = dataclasses.replace(system(name), xml=None)
+        assert codes_of(unpinned, ICICLE)[0] == ["GEN-E076"], (name, codes_of(unpinned, ICICLE))
+        assert codes_of(system(name), ICICLE)[0] == ["GEN-E060", "GEN-E076"], (name, codes_of(system(name), ICICLE))
 
 
 @case("the derivation is deterministic")
@@ -185,20 +208,31 @@ def _():
 
 
 @case("the L2 of the reference XMLs: 8 cache, 4 scratchpad (the upper enabled ways 8 to 11), 4 LIM ways; the XML "
-      "of amp_c: 1 cache way, 15 LIM ways")
+      "of amp_c: 1 cache way, 15 LIM ways; the XML of amp_d: 4 cache ways, 12 LIM ways, the way masks of its cache "
+      "partitioning")
 def _():
     l2 = derive.derive(system("amp_c"), AMP_C, SVD).l2
     assert (l2.ways.cache, l2.ways.lim, l2.ways.scratchpad) == (1, 15, 0) and not l2.override, l2
     assert l2.way_enable == 0 and l2.lim_length == 1920 * 1024, l2
+    d = derive.derive(system("amp_d"), AMP_D, SVD)
+    assert (d.l2.ways.cache, d.l2.ways.lim, d.l2.ways.scratchpad) == (4, 12, 0) and not d.l2.override, d.l2
+    assert d.l2.xml_ways == d.l2.ways and d.l2.reason is None, d.l2
+    assert d.l2.way_enable == 3 and d.l2.cache_ways == (0, 1, 2, 3) and d.l2.lim_ways == tuple(range(4, 16)), d.l2
+    assert (d.l2.lim_length, d.l2.scratchpad_length) == (1536 * 1024, 0), d.l2
+    masks = {m: AMP_D.value(CACHE, f"WAY_MASK_{m}") for m in ("DMA", "E51_DCACHE", "U54_1_DCACHE", "U54_2_ICACHE",
+                                                              "U54_3_DCACHE", "U54_4_ICACHE")}
+    assert masks == {"DMA": 0xF, "E51_DCACHE": 0xF, "U54_1_DCACHE": 0x3, "U54_2_ICACHE": 0x3, "U54_3_DCACHE": 0xC,
+                     "U54_4_ICACHE": 0xC}, masks
+    assert d.way_masks.partitioning == (("u54_1", (0, 1)), ("u54_2", (0, 1)), ("u54_3", (2, 3)), ("u54_4", (2, 3)))
     for board, config in CONFIGS.items():
-        if board == "icicle_amp_c":
+        if board in ("icicle_amp_c", "icicle_amp_d"):
             continue
         l2 = derive.derive(text(ONE), config if board != "video_kit" else ICICLE, SVD).l2
         assert (l2.ways.cache, l2.ways.lim, l2.ways.scratchpad) == (8, 4, 4) and not l2.override, board
         assert l2.way_enable == 11 and l2.cache_ways == tuple(range(8)), board
         assert l2.scratchpad_ways == (8, 9, 10, 11) and l2.lim_ways == (12, 13, 14, 15), board
         assert (l2.lim_length, l2.scratchpad_length) == (512 * 1024, 512 * 1024), board
-    d = derive.derive(system("amp_d"), ICICLE, SVD)
+    d = derive.derive(on_boards("amp_d"), ICICLE, SVD)
     assert d.l2.override and (d.l2.ways.cache, d.l2.ways.lim) == (4, 12) and d.l2.reason
     assert d.way_masks.partitioning == (("u54_1", (0, 1)), ("u54_2", (0, 1)), ("u54_3", (2, 3)), ("u54_4", (2, 3)))
     for name in ("amp_a", "amp_b"):
@@ -256,7 +290,7 @@ ipc:
 def _():
     assert derive.cpu_to_hart(0x1) == (0,) and derive.cpu_to_hart(0x1C) == (2, 3, 4)
     assert derive.cpu_to_hart(0x6) == (1, 2) and derive.cpu_to_hart(0x12) == (1, 4)
-    d = derive.derive(system("amp_d"), ICICLE, SVD)
+    d = derive.derive(system("amp_d"), AMP_D, SVD)
     assert [p.cpu_to_hart for p in d.partitions] == [(1, 2), (3, 4)]
 
 
@@ -388,7 +422,7 @@ def _():
     rejected(["GEN-E073", "GEN-E085"], one, edited(ICICLE, way_mask("DMA", 1 << 9)), "WAY_MASK_DMA")
     amp_d = system("amp_d")
     wrong = dataclasses.replace(amp_d, l2=dataclasses.replace(amp_d.l2, cache_partitioning=(("u54_1", (3, 4)),)))
-    rejected(["GEN-E074"], wrong, ICICLE, "[4]")
+    rejected(["GEN-E074"], wrong, AMP_D, "[4]")
 
 
 @case("GEN-E075 and GEN-E076: a window size that is no multiple of 4; windows that do not fit (both partitions named)")

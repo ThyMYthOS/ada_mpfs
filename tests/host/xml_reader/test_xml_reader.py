@@ -27,14 +27,16 @@ SVD = svdread.ensure(ROOT)
 BOARDS = ROOT / "config" / "boards"
 BROKEN = HERE / "fixtures" / "broken"
 BASE = BOARDS / "icicle" / "ICICLE_MSS_mss_cfg.xml"
-REFERENCE = {"icicle": "0.6.8", "icicle_amp_c": "0.6.8", "icicle_es": "0.6.5", "icicle_es_pmp_demo": "0.5.3",
-             "video_kit": "0.6.8"}
+REFERENCE = {"icicle": "0.6.8", "icicle_amp_c": "0.6.8", "icicle_amp_d": "0.6.8", "icicle_es": "0.6.5",
+             "icicle_es_pmp_demo": "0.5.3", "video_kit": "0.6.8"}
 DEMO = "icicle_es_pmp_demo"
 AMP_C = "icicle_amp_c"
+AMP_D = "icicle_amp_d"
 # The XMLs that set MEM_CONFIGS_ENABLED (PMP and MPU, 0x3) and the AMP contexts.
 CONTEXTS = {DEMO: {"CONTEXT_A_EN": 0x4F69_5406, "CONTEXT_B_EN": 0x12_A818, "CONTEXT_A_HART_EN": 0x6,
                    "CONTEXT_B_HART_EN": 0x18},
-            AMP_C: {"CONTEXT_A_EN": 0x6, "CONTEXT_B_EN": 0x18, "CONTEXT_A_HART_EN": 0x6, "CONTEXT_B_HART_EN": 0x18}}
+            AMP_C: {"CONTEXT_A_EN": 0x6, "CONTEXT_B_EN": 0x18, "CONTEXT_A_HART_EN": 0x6, "CONTEXT_B_HART_EN": 0x18},
+            AMP_D: {"CONTEXT_A_EN": 0x6, "CONTEXT_B_EN": 0x18, "CONTEXT_A_HART_EN": 0x6, "CONTEXT_B_HART_EN": 0x18}}
 EXPECT = re.compile(r"^#? ?expect: (GEN-E\d{3})$", re.MULTILINE)
 PLL = "mss_clocks/mss_pll"
 
@@ -147,7 +149,7 @@ def _():
 
 
 @case("PLL_PHADJ of the MSS PLL: the 0x8 in the 3 bits of REG_OUT3_PHSINIT gives 0x4003, named as a defect, in every "
-      "reference XML (in the PMP demo and the XML of amp_c also the enabled MEM_CONFIGS_ENABLED)")
+      "reference XML (in the PMP demo and the XMLs of amp_c and amp_d also the enabled MEM_CONFIGS_ENABLED)")
 def _():
     for path in reference_xmls():
         config = read(path)
@@ -180,14 +182,14 @@ def _():
     assert codes_of(path) == ["GEN-E050"], codes_of(path)
     for ref in reference_xmls():
         reg = read(ref).register("mss_memory_map/apb_split", "MEM_CONFIGS_ENABLED")
-        if ref.parent.name in CONTEXTS:      # Microchip's PMP demo and the XML of amp_c enable both
+        if ref.parent.name in CONTEXTS:      # Microchip's PMP demo and the XMLs of amp_c and amp_d enable both
             assert reg.value == 0x3 and reg.defect, ref
         else:
             assert reg.value == 0 and reg.defect is None, ref
 
 
 @case("the AMP contexts are read: CONTEXT_A_EN, CONTEXT_B_EN, CONTEXT_A_HART_EN, CONTEXT_B_HART_EN (0 in every "
-      "reference XML but the PMP demo and the XML of amp_c), the XML's own layout (the SVD has none)")
+      "reference XML but the PMP demo and the XMLs of amp_c and amp_d), the XML's own layout (the SVD has none)")
 def _():
     for ref in reference_xmls():
         config = read(ref)

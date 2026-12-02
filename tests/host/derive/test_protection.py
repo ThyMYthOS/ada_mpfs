@@ -15,7 +15,10 @@ PMP demo itself (config/boards/icicle_es_pmp_demo) is checked with tests/host/de
 system takes every finding as a note. Those cases put the whole allow list into the XML as unlocked entries, so
 the generator keeps it and adds none. The reference system amp_c with its own XML (config/boards/icicle_amp_c:
 only the locked barrier per context) is the case of the generated allow list: its entries per hart are
-asserted, and its variants give the codes of the generated entries and of the same context."""
+asserted, and its variants give the codes of the generated entries and of the same context. The reference system
+amp_d (dev) with its own XML (config/boards/icicle_amp_d: the contexts of amp_c, the PMP tables empty) derives
+without a finding; its description on the XML of the Icicle Kit, with its L2 as an override, keeps the findings
+of that XML."""
 import dataclasses
 import sys
 from pathlib import Path
@@ -26,7 +29,7 @@ sys.path[:0] = [str(HERE.parent / "gen_ada"), str(ROOT / "config" / "gen"), str(
 
 from gen_ada import svdread
 from harness import case, finish
-from mpfs_gen import checks, derive, pmp, target, xml_reader, yaml_reader
+from mpfs_gen import checks, derive, model, pmp, target, xml_reader, yaml_reader
 from mpfs_gen.checks import DerivationError
 from mpfs_gen.derive import contexts, placement, protection
 
@@ -39,6 +42,8 @@ CONFIGS = {board: xml_reader.read(path, SVD) for board, path in XMLS.items()}
 ICICLE = CONFIGS["icicle"]
 AMP_C_PATH = ROOT / "systems" / "amp_c" / "system.yaml"
 AMP_C = CONFIGS["icicle_amp_c"]
+AMP_D_PATH = ROOT / "systems" / "amp_d" / "system.yaml"
+AMP_D = CONFIGS["icicle_amp_d"]
 APB = "mss_memory_map/apb_split"
 R, W, X, L = 0x01, 0x02, 0x04, 0x80
 OFF, TOR, NA4, NAPOT = 0x00, 0x08, 0x10, 0x18
@@ -302,14 +307,15 @@ def _():
     assert (mtime.base, mtime.length) == (0x0200_B000, 0x1000)
 
 
-@case("the XMLs of the boards use no contexts (all four registers and APBBUS_CR 0), the PMP demo and amp_c do")
+@case("the XMLs of the boards use no contexts (all four registers and APBBUS_CR 0), the PMP demo, amp_c and amp_d "
+      "do")
 def _():
     for board, config in CONFIGS.items():
         c, _, found = contexts.derive(system(), config, LAYOUT, BLOCKS)
         if board == "icicle_es_pmp_demo":
             assert found == [] and c.used and c.apbbus_cr == 0x12A818, board
             continue
-        if board == "icicle_amp_c":
+        if board in ("icicle_amp_c", "icicle_amp_d"):
             assert c.used and c.apbbus_cr == 0x18 and (c.a_harts, c.b_harts) == ((1, 2), (3, 4)), c
             assert (c.a_peripherals, c.b_peripherals) == (("MMUART1", "MMUART2"), ("MMUART3", "MMUART4")), c
             continue
@@ -528,13 +534,16 @@ def _():
            "the LO window of context A")
 
 
-@case("the reference systems with the XML of the Icicle Kit: refused in prod (the open entry 0 of the U54 harts "
-      "hides the generated allow list, the E51 without a locked entry), derived in dev with the same findings as "
-      "notes")
+@case("the reference systems with the XML of the Icicle Kit (amp_d without its own XML, its L2 as an override): "
+      "refused in prod (the open entry 0 of the U54 harts hides the generated allow list, the E51 without a locked "
+      "entry), derived in dev with the same findings as notes")
 def _():
     for name in ("amp_a", "amp_b", "amp_d"):
         sys_ = yaml_reader.read(ROOT / "systems" / name / "system.yaml")
         assert sys_.security_profile == "dev", name
+        if name == "amp_d":
+            l2 = dataclasses.replace(sys_.l2, ways=model.L2Ways(4, 12, 0), reason="the L2 of its own XML")
+            sys_ = dataclasses.replace(sys_, board="icicle", xml=None, l2=l2)
         prod = dataclasses.replace(sys_, security_profile="prod")
         codes, _ = codes_of(prod, ICICLE)
         assert {"GEN-E105", "GEN-E124", "GEN-E104"} <= set(codes), (name, sorted(set(codes)))
@@ -659,6 +668,26 @@ def _():
     assert ("pmp hart 3: 15 of 16 entries in use, locked [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], unlocked "
             "[10, 11, 12, 13, 14] (generated [10, 11, 12, 13, 14]); pmpaddr 36 bits") in lines, lines
     assert "  generated entry 14: NAPOT [0x28104000, 0x28104fff] rw-" in lines, lines
+
+
+@case("amp_d in dev with its own XML: the contexts of amp_c, no PMP entry in the XML, the PMP not applied; the "
+      "generated allow list of the U partition app on harts 1 and 2, none for the M partition rt; no finding")
+def _():
+    sys_ = yaml_reader.read(AMP_D_PATH)
+    assert sys_.security_profile == "dev" and derive.xml_of(sys_, AMP_D_PATH).resolve() == XMLS["icicle_amp_d"]
+    assert sys_.l2.ways is None and AMP_D.design.format_version == "0.6.8"
+    harts, found = pmp.of(AMP_D)
+    assert found == [] and pmp.rules(AMP_D, harts) == [] and all(pmp.in_use(h) == () for h in harts)
+    d = derive.derive(sys_, AMP_D, SVD)
+    assert not d.protection.applied and (d.errors, d.warnings, d.notes) == ((), (), ())
+    assert [(p.name, p.context) for p in d.partitions] == [("app", "A"), ("rt", "B")]
+    app = [(0, "NAPOT", 0x0200_B000, 0x0200_BFFF, "r--"), (1, "NAPOT", 0x0800_0000, 0x080F_FFFF, "rwx"),
+           (2, "NAPOT", 0x0810_0000, 0x0811_FFFF, "rwx"), (3, "NAPOT", 0x0812_0000, 0x0812_3FFF, "rw-"),
+           (4, "NAPOT", 0x2010_0000, 0x2010_1FFF, "rw-"), (5, "NAPOT", 0x2010_2000, 0x2010_2FFF, "rw-")]
+    for hart in range(5):
+        h = d.protection.hart(hart)
+        assert h.locked == () and h.unlocked == h.generated, hart
+        assert generated_of(d, hart) == (app if hart in (1, 2) else []), (hart, generated_of(d, hart))
 
 
 @case("the cover of a range: NAPOT where it takes no more entries than TOR, else TOR with its base, or chained to "

@@ -3,15 +3,21 @@
 #
 # Reference system amp_d: the E51 stays with the boot loader and has no partition; an SMP application
 # on U54 harts 1 and 2 in user mode, and an SMP light partition on harts 3 and 4 in machine mode. It
-# also shows an override of the L2 of the XML and a cache partitioning per hart.
+# also shows a cache partitioning per hart.
+#
+# A dev system: its MSS Configurator XML (config/boards/icicle_amp_d) sets the L2 (4 ways of cache, 12
+# of LIM, 1536 KiB), the way masks that implement l2.cache_partitioning (ways 0 and 1 for harts 1 and
+# 2, ways 2 and 3 for harts 3 and 4), the AMP contexts of amp_c (A with app on harts 1 and 2, B with rt
+# on harts 3 and 4) and no PMP entry. l2.cache_partitioning stays as the policy that the way masks are
+# checked against.
 #
 # Example data. The L2 split, the cache ways and the window and channel sizes are chosen to fit
 # together (12 ways of LIM, 1536 KiB); they are not measured from images.
 schema: 1
-board: icicle
+board: icicle_amp_d
+xml: { file: ../../config/boards/icicle_amp_d/amp_d_mss_cfg.xml,
+       sha256: 64806d3325eefc667d9dae26b1e311a945338a6671aa0f9b1143489d9d26fd5f }
 l2:
-  ways: { cache: 4, lim: 12, scratchpad: 0 }
-  reason: two cache ways for each of the two SMP partitions
   cache_partitioning:
     u54_1: [0, 1]
     u54_2: [0, 1]
