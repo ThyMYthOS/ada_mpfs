@@ -7,6 +7,7 @@ on the broken descriptions in fixtures/broken (each names the one code it must b
 `# expect: GEN-Exxx`); the table of the codes; the defaults; the standalone presets of the 30 runtime
 variants against standalone.py. Needs PyYAML and jsonschema, no toolchain."""
 import dataclasses
+import hashlib
 import json
 import re
 import subprocess
@@ -56,13 +57,19 @@ def cli(*args):
                           capture_output=True, text=True, check=False)
 
 
-@case("the four reference systems validate")
+@case("the four reference systems validate; amp_c and amp_d pin their own XMLs by SHA-256")
 def _():
     assert sorted(p.name for p in SYSTEMS.iterdir() if p.is_dir()) == list(REFERENCE)
     for name in REFERENCE:
         system = yaml_reader.read(SYSTEMS / name / "system.yaml")
-        board = "icicle_amp_c" if name == "amp_c" else "icicle"   # amp_c has its own XML
+        board = f"icicle_{name}" if name in ("amp_c", "amp_d") else "icicle"   # amp_c and amp_d have their own XMLs
         assert system.schema == 1 and system.board == board, name
+        if system.xml is None:
+            continue
+        xml = (SYSTEMS / name / system.xml.file).resolve()
+        assert xml == ROOT / "config" / "boards" / board / f"{name}_mss_cfg.xml", (name, xml)
+        assert hashlib.sha256(xml.read_bytes()).hexdigest() == system.xml.sha256, name
+    assert [n for n in REFERENCE if yaml_reader.read(SYSTEMS / n / "system.yaml").xml] == ["amp_c", "amp_d"]
 
 
 @case("the reference systems are the ones described: harts, profiles and privilege modes")
@@ -90,11 +97,12 @@ def _():
 
 
 @case("every code of system.yaml has a broken description that is rejected with it (tests/host/xml_reader has those "
-      "of the XML, tests/host/derive those of the derivations and of the PMP against the partitions, "
-      "tests/host/pmp those of the PMP sections)")
+      "of the XML, tests/host/derive those of the derivations, of the PMP against the partitions and of the MPU and "
+      "the cache partitioning, tests/host/pmp those of the PMP sections)")
 def _():
     covered = {expected(p) for p in BROKEN.glob("*.yaml")}
-    own = set(checks.CODES) - checks.XML_CODES - checks.DERIVE_CODES - checks.PMP_CODES - checks.PROTECTION_CODES
+    own = set(checks.CODES) - checks.XML_CODES - checks.DERIVE_CODES - checks.PMP_CODES - checks.PROTECTION_CODES \
+        - checks.SEPARATION_CODES
     assert covered == own, sorted(own ^ covered)
 
 
@@ -194,8 +202,9 @@ def _():
     assert app.peripherals == ("mmuart2", "mmuart3", "wdog2")
     assert rt.interrupts == ("local:MMUART", "local:WDOG_TOUT")
     assert system.fram is not None and system.fram.sck_hz == 40_000_000
+    assert system.l2.ways == model.L2Ways(1, 15, 0) and system.l2.reason
     d = yaml_reader.read(SYSTEMS / "amp_d" / "system.yaml")
-    assert d.l2.ways == model.L2Ways(4, 12, 0)
+    assert d.l2.ways is None and d.l2.reason is None   # its XML sets the L2
     assert d.l2.cache_partitioning == (("u54_1", (0, 1)), ("u54_2", (0, 1)), ("u54_3", (2, 3)), ("u54_4", (2, 3)))
 
 

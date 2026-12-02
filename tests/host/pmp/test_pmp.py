@@ -27,6 +27,7 @@ CONFIGS = {board: xml_reader.read(path, SVD) for board, path in XMLS.items()}
 ICICLE_XML = "config/boards/icicle/ICICLE_MSS_mss_cfg.xml"
 DEMO = "icicle_es_pmp_demo"
 AMP_C = "icicle_amp_c"
+AMP_D = "icicle_amp_d"
 TABLE = ROOT / "examples" / "pmp_xml_test" / "src" / "generated" / "pmp_xml.ads"
 GEN = [sys.executable, "-I", str(ROOT / "config" / "gen" / "mpfs_gen")]
 covered: set[str] = set()
@@ -51,11 +52,11 @@ def run(*args):
     return subprocess.run([*GEN, *args], cwd=ROOT, capture_output=True, text=True, check=False)
 
 
-@case("every reference XML but the PMP demo and the XML of amp_c: no entry on the E51, entry 0 of each U54 locked "
-      "NAPOT over all addresses, RWX")
+@case("every reference XML but the PMP demo and the XMLs of amp_c and amp_d: no entry on the E51, entry 0 of each U54 "
+      "locked NAPOT over all addresses, RWX")
 def _():
     for board, config in CONFIGS.items():
-        if board in (DEMO, AMP_C):
+        if board in (DEMO, AMP_C, AMP_D):
             continue
         harts, found = pmp.of(config)
         assert found == [], (board, found)
@@ -196,13 +197,25 @@ def _():
     assert pmp.rules(CONFIGS[AMP_C], harts) == []
 
 
+@case("the XML of amp_d (a dev system): MEM_CONFIGS_ENABLED.PMP set and all three tables empty (every pmpcfg and "
+      "pmpaddr 0), no entry on any hart")
+def _():
+    config = CONFIGS[AMP_D]
+    assert config.value("mss_memory_map/apb_split", "MEM_CONFIGS_ENABLED") == 0x3
+    harts, found = pmp.of(config)
+    assert found == [] and [h.hart for h in harts] == [0, 1, 2, 3, 4]
+    assert all(e.mode == "OFF" and not e.locked for h in harts for e in h.entries), [h.entries for h in harts]
+    assert all(pmp.in_use(h) == () and not any(h.addr) for h in harts)
+    assert pmp.rules(config, harts) == []
+
+
 @case("GEN-E104 and GEN-E105: the reference XMLs, MEM_CONFIGS_ENABLED.PMP 0 with the open, locked entry 0 of the "
       "U54 harts")
 def _():
     for board, config in CONFIGS.items():
         harts, _ = pmp.of(config)
         found = pmp.rules(config, harts)
-        if board in (DEMO, AMP_C):
+        if board in (DEMO, AMP_C, AMP_D):
             assert found == [], found
             continue
         assert [f.code for f in found] == ["GEN-E105"] * 4 + ["GEN-E104"], (board, found)
