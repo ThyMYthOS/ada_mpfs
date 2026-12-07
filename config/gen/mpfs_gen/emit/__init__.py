@@ -11,4 +11,8 @@ files").
   hw_init    hw/hw_init.json: the values of MPFS_Config from the XML for `./x hw initialize --system`
   ld         the placement script partition.ld of each partition
   json       system.json: the check input of tools/pmp_check (system_json.py) and what the other readers need
+  system_map MPFS_System_Map: the map of the whole system with static checks (from system.json)
+  boot_table Boot_Table: what the boot loader sets up (boot/boot_table.ads, from system.json)
+  readback   readback_table.ads and .json: the registers of MPFS_Config to read back after the boot
+  report     system-report.md: the system for a reader (from system.json and the read-back table)
 """

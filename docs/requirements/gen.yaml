@@ -286,3 +286,42 @@ requirements:
       status 2, also with --dry-run.
     tsf: false
     source: config/README.md
+  - id: GEN-024
+    text: >-
+      `mpfs_gen gen` writes MPFS_System_Map (Pure) with the memories, the partitions (index, mask, U mode,
+      monitor, AMP context), the partition and U mode of each hart and the number of domains, the origin and
+      length of each window, the window, doorbell and ends of each channel, the peripherals each partition owns,
+      the split of the L2 and the hash stamps, and with a static Compile_Time_Error on its own values for two
+      windows of one memory that overlap, a window outside its memory, windows beyond the length of their memory,
+      a hart in two partitions, a peripheral of two partitions and ways of the L2 that do not add up to 16. It
+      compiles with the runtimes of the E51 and the U54, and each of these checks fails on a value that breaks it.
+    tsf: false
+    source: config/README.md
+  - id: GEN-025
+    text: >-
+      `mpfs_gen gen` writes boot/boot_table.ads (Boot_Table, Preelaborate, No_Elaboration_Code) from system.json:
+      per hart whether it is started, its partition and its entry point (the origin of the code window of the
+      partition), stage 1 of the PMP of each hart (the entries of the XML for a prod system, none for a dev
+      system), the MPU entries, owner and MPU_Enabled of each master, the way mask of each master, the PLIC
+      enables of each partition, the clock and reset release masks of each partition, the security profile and
+      the hash stamps. Values that no input gives (the slots of the images, their load order, the priority of a
+      PLIC source) are not filled in and are named as absent. It compiles with the runtimes of the E51 and the
+      U54.
+    tsf: false
+    source: config/README.md
+  - id: GEN-026
+    text: >-
+      `mpfs_gen gen` writes readback_table.ads (Readback_Table, Preelaborate, No_Elaboration_Code) and
+      readback_table.json with a check per register of MPFS_Config: address, width, the value expected after the
+      boot software wrote it (that of hw/hw_init.json for a register of the XML), the mask of the bits the value
+      sets that read back what was written according to the SVD (read-write, without readAction and
+      modifiedWriteValues) and the class exact (whole register), masked (a part) or skip (no bit).
+    tsf: false
+    source: config/README.md
+  - id: GEN-027
+    text: >-
+      `mpfs_gen gen` writes system-report.md from system.json and the read-back table: the inputs and stamps, the
+      memory map, the domain map, the partitions and channels, the PMP of each hart, the MPU, the L2, the clocks,
+      the budget of each memory, the classes of the read-back checks and the values no input gives.
+    tsf: false
+    source: config/README.md

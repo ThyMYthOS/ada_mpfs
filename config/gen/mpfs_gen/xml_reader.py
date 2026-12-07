@@ -134,6 +134,13 @@ def svd_blocks(path: Path) -> dict[str, svdread.Block]:
     return svdread.blocks(svdread.load(path))
 
 
+@lru_cache(maxsize=4)
+def svd_stable(path: Path) -> dict[tuple[str, str], int]:
+    """The bits of each register of the merged SVD at <path> that read back what was written (svdread.stable_bits),
+    read once per path."""
+    return svdread.stable_bits(svdread.load(path))
+
+
 def svd_place(section: str, name: str) -> tuple[tuple[str, str], ...]:
     """The registers of the SVD (peripheral, register) that may have the layout of a register of the
     XML, in the order to look them up; none if the section has no counterpart in the SVD.

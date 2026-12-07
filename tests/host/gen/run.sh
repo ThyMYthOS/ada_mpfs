@@ -12,13 +12,15 @@
 #     the windows of mpfs_partition.defsyms are those of the derived system; MPFS_Partition of every
 #     partition compiles (-gnatc, warnings and style are errors) with the light runtime of the E51 and of the
 #     U54; partition.ld links an object with the list of its partition, _start at the origin of the code
-#     window, and refuses the list of another partition.
+#     window, and refuses the list of another partition; MPFS_Config, MPFS_System_Map, Boot_Table and
+#     Readback_Table compile with both runtimes, the static checks of the map fail on broken values, the boot
+#     table, the read-back table, hw/hw_init.json and the report against system.json and the XML.
 #
 # Needs the pinned toolchain (./x toolchain install), the merged SVD, PyYAML and jsonschema. Builds
 # tools/pmp_check and the light runtimes of the E51 and the U54 if they are missing. Exits non-zero on any
 # failure.
 #
-# @verifies GEN-020, GEN-021, GEN-022, GEN-023
+# @verifies GEN-020, GEN-021, GEN-022, GEN-023, GEN-024, GEN-025, GEN-026, GEN-027
 
 set -u
 export LC_ALL=C

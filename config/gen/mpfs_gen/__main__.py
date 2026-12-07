@@ -296,7 +296,7 @@ def gen_command(path: Path, args: argparse.Namespace, svd: Path) -> int:
     stamps = stamps_.Stamps(name, shown(path), stamps_.file_sha256(path), shown(xml), config.sha256,
                             args.generator_version or stamps_.generator_version(ROOT))
     pac = pacread.read(args.pac or pacread.generated(ROOT))
-    files = emit.outputs(d, config, xml_reader.svd_blocks(svd), pac, stamps)
+    files = emit.outputs(d, config, xml_reader.svd_blocks(svd), xml_reader.svd_stable(svd), pac, stamps)
     out = args.out or ROOT / "build" / "gen" / name
     status = errors.OK
     for rel, text in files.items():

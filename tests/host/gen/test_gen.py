@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Manuel Stahl <thymythos@googlemail.com>
 # SPDX-License-Identifier: Apache-2.0
 #
-# @verifies GEN-020, GEN-021, GEN-022, GEN-023, RTS-019
+# @verifies GEN-020, GEN-021, GEN-022, GEN-023, GEN-024, GEN-025, GEN-026, GEN-027, RTS-019
 """`mpfs_gen gen`: the files of the four reference systems (config/README.md, "Emitted files").
 
 Each system is generated through the command line, as a build does, with a fixed version stamp, into a
@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
 sys.path[:0] = [str(HERE.parent / "gen_ada"), str(ROOT / "config" / "gen"), str(ROOT / "tools")]
 
-from gen_ada import pacread, svdread
+from gen_ada import ada, pacread, svdread
 from harness import case, finish
 from mpfs_gen import derive, presets, system_json, xml_reader, yaml_reader
 
@@ -60,6 +60,8 @@ def derived(name):
 
 CONFIG_FILES = {name: {f"mpfs_config-{child}.ads" for child in ("clocks", "pll", "io", "l2", "apb", "sgmii_off",
                                                                  "general")} for name in REFERENCE}
+SYSTEM_FILES = ("mpfs_system_map.ads", "boot/boot_table.ads", "readback_table.ads", "readback_table.json",
+                "system-report.md")
 OUT = {}
 for _name in REFERENCE:
     _run = gen(_name, TMP / _name)
@@ -97,7 +99,7 @@ def defsyms(path):
 def _():
     for name in REFERENCE:
         system, _, _ = derived(name)
-        expected = {"system.json", "hw/hw_init.json", "mpfs_config.ads"} | CONFIG_FILES[name] | {
+        expected = {"system.json", "hw/hw_init.json", "mpfs_config.ads", *SYSTEM_FILES} | CONFIG_FILES[name] | {
             f"{p.name}/{f}" for p in system.partitions
             for f in ("mpfs_partition.ads", "mpfs_partition.defsyms", "partition.ld")}
         first = files(OUT[name])
@@ -311,6 +313,145 @@ def _():
         steps = [[line for line in r.stdout.splitlines() if not line.startswith("#")] for r in runs]
         assert steps[0] == steps[1] and len(steps[0]) > 5, (extra, steps)
         assert f"# values of {values}" in runs[1].stdout, runs[1].stdout
+
+
+TABLES = ("mpfs_system_map.ads", "boot_table.ads", "readback_table.ads")
+
+
+def tables(name):
+    """A directory with the system map, the boot table and the read-back table of <name>."""
+    work = Path(tempfile.mkdtemp(dir=TMP))
+    for unit in ("mpfs_system_map.ads", "boot/boot_table.ads", "readback_table.ads"):
+        shutil.copy(OUT[name] / unit, work)
+    return work
+
+
+@case("MPFS_System_Map, Boot_Table and Readback_Table compile with the light runtime of the E51 and of the U54 "
+      "(-gnatc and a full compile, -gnatwa -gnatwe -gnaty); the static checks of the map pass")
+def _():
+    for name in REFERENCE:
+        work = tables(name)
+        for variant in ("light-e51-cpus1-m", "light-u54-cpus1-m"):
+            assert not compile_units(work, TABLES, variant, "-gnatc"), (name, variant)
+            assert not compile_units(work, TABLES, variant), (name, variant)
+        text = (work / "mpfs_system_map.ads").read_text()
+        assert "pragma Pure;" in text and text.count("pragma Compile_Time_Error") > 10, name
+        for unit in ("boot_table.ads", "readback_table.ads"):
+            body = (work / unit).read_text()
+            assert "pragma Preelaborate;" in body and "pragma Restrictions (No_Elaboration_Code);" in body, unit
+
+
+def map_errors(name, *changes):
+    """Compile the system map of <name> with the named numbers of <changes> (name, new value); the errors."""
+    work = tables(name)
+    path = work / "mpfs_system_map.ads"
+    text = path.read_text()
+    for ident, value in changes:
+        text, count = re.subn(rf"^(   {ident} : constant := )[^;]+;", rf"\g<1>{value};", text, flags=re.MULTILINE)
+        assert count == 1, ident
+    path.write_text(text)
+    failed = compile_units(work, ["mpfs_system_map.ads"], "light-e51-cpus1-m", "-gnatc")
+    return failed[0][1] if failed else ""
+
+
+@case("the static checks of MPFS_System_Map fail for two windows that overlap, a window outside its memory, windows "
+      "beyond the length of their memory, a hart in two partitions, a peripheral of two partitions and ways of the "
+      "L2 that do not add up to 16")
+def _():
+    windows = json.loads((OUT["amp_a"] / "system.json").read_text())["windows"]
+    lim = [k for k, w in enumerate(windows, 1) if w["memory"] == "lim"]
+    a, b = lim[0], lim[1]
+    assert f"the windows {a} and {b} overlap" in map_errors("amp_a", (f"Window_{b}_Origin", f"Window_{a}_Origin"))
+    assert f"window {a} is not in lim" in map_errors("amp_a", (f"Window_{a}_Origin", "16#0700_0000#"))
+    assert "the windows need more than lim" in map_errors("amp_a", (f"Window_{a}_Length", "16#0100_0000#"))
+    assert "hart 0 is in more than one partition" in map_errors("amp_a", ("Partition_Rt_Mask", "16#3#"))
+    assert "mmuart0 is owned by more than one partition" in map_errors("amp_a", ("Partition_Rt_Owns_Mmuart0", 1))
+    assert "the ways of the L2 do not add up to 16" in map_errors("amp_a", ("L2_Cache_Ways", 2))
+    assert map_errors("amp_a") == ""
+
+
+def boot_table(name):
+    return (OUT[name] / "boot" / "boot_table.ads").read_text()
+
+
+@case("Boot_Table: each hart of a partition is started at the origin of the code window of its partition and no "
+      "other hart; the PMP of the XML for a prod system and none for a dev one; the PLIC enables, the releases and "
+      "the profile of system.json; the values no input gives are named as absent")
+def _():
+    for name in REFERENCE:
+        system = json.loads((OUT[name] / "system.json").read_text())
+        text = boot_table(name)
+        for h in range(5):
+            owner = next((i for i, p in enumerate(system["partitions"]) if h in p["harts"]), None)
+            m = re.search(rf"^      ?\[?{h} => \((True|False), (\d+), (16#[0-9A-F_]+#|0)\)", text, re.MULTILINE)
+            assert m, (name, h)
+            if owner is None:
+                assert m.group(1) == "False", (name, h)
+                continue
+            part = system["partitions"][owner]
+            code = next(w for w in system["windows"] if part["name"] in w["owners"] and w["kind"] == "code+data")
+            assert (m.group(1), int(m.group(2))) == ("True", owner), (name, h)
+            assert int(m.group(3)[3:-1].replace("_", ""), 16) == code["base"], (name, h)
+        prod = system["security_profile"] == "prod"
+        assert f"Profile : constant Security_Profile := {'Prod' if prod else 'Dev'};" in text, name
+        assert f"PMP_Applied : constant Boolean := {prod};" in text, name
+        pmp = text[text.index("   PMP : constant"):text.index("-- MPU --")]
+        if not prod:
+            assert pmp.count("[others => (0, 0)]") == 5, (name, pmp)
+        else:
+            assert pmp.count("(16#98#,") > 0, name
+        pairs = {(c, s["number"]) for p in system["partitions"] for c in p["plic"]["contexts"]
+                 for s in p["plic"]["sources"]}
+        assert f"Enable_Count : constant := {len(pairs)};" in text, name
+        for c, src in pairs:
+            assert re.search(rf"\d+ => \({c}, {src}\)", text), (name, c, src)
+        for i, p in enumerate(system["partitions"]):
+            assert re.search(rf"{i} => \(16#{p['clock_mask']:X}#, 16#{p['reset_mask']:X}#\)", text), (name, i)
+        assert "the slots of the images" in text and "priority of each PLIC source" in text, name
+
+
+@case("readback_table.ads and .json: every register of MPFS_Config, expected the value of hw/hw_init.json for a "
+      "register of the XML, the mask only bits the value sets that read back (SVD), the class from the mask")
+def _():
+    stable = svdread.stable_bits(svdread.load(SVD))
+    for name in REFERENCE:
+        data = json.loads((OUT[name] / "readback_table.json").read_text())
+        init = {e["name"]: e for e in json.loads((OUT[name] / "hw" / "hw_init.json").read_text())["registers"]}
+        regs = data["registers"]
+        assert [r["name"] for r in regs] == sorted(r["name"] for r in regs), name
+        assert {r["name"] for r in regs} >= set(init), name
+        text = (OUT[name] / "readback_table.ads").read_text()
+        assert f"Check_Count : constant := {len(regs)};" in text, name
+        for r in regs:
+            periph, _, reg_name = r["register"].partition(".")
+            full = (1 << r["width"]) - 1
+            assert r["mask"] & ~stable[(periph, reg_name)] == 0, (name, r["name"])
+            assert r["class"] == ("skip" if r["mask"] == 0 else "exact" if r["mask"] == full else "masked"), r
+            if r["name"] in init:
+                assert (r["expected"], r["address"]) == (init[r["name"]]["value"], init[r["name"]]["address"]), r
+            lit = f"({ada.based_literal(r['address'])}, {r['width']}, {ada.based_literal(r['expected'])},"
+            assert lit in text, (name, lit)
+        pll = next(r for r in regs if r["name"] == "mss_clocks/mss_pll/PLL_CTRL")
+        assert pll["mask"] & (1 << 25) == 0, "the lock bit of PLL_CTRL is read-only"
+
+
+@case("system-report.md: every memory with windows, window, partition, channel and master of the system, the "
+      "clocks and the budget")
+def _():
+    for name in REFERENCE:
+        system = json.loads((OUT[name] / "system.json").read_text())
+        text = (OUT[name] / "system-report.md").read_text()
+        for title in ("## Memory map", "## Domain map", "## Partitions", "## PMP", "## MPU", "## L2", "## Clocks",
+                      "## Budget", "## Read-back", "## Not given by any input"):
+            assert title in text, (name, title)
+        for w in system["windows"]:
+            assert f"`0x{ada.based_literal(w['base'])[3:-1]}`" in text, (name, w)
+        for p in system["partitions"]:
+            assert f"| {p['name']} |" in text, (name, p["name"])
+        for ch in system["ipc"]:
+            assert f"| {ch['name']} |" in text, (name, ch["name"])
+        for m in system["mpu"]["masters"]:
+            assert f"| {m['master']} |" in text, (name, m["master"])
 
 
 WINDOW_NAMES = ("ENVM_Origin", "ENVM_Length", "LIM_Origin", "LIM_Length", "Scratchpad_Origin", "Scratchpad_Length",

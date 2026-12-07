@@ -952,12 +952,16 @@ python3 config/gen/mpfs_gen gen --check systems/amp_c/system.yaml  # compare
 
 | File | Content |
 |---|---|
-| `hw/hw_init.json` | The register values of `./x hw initialize --system` and `--values` ([below](#the-values-of-x-hw-initialize)): per register of `MPFS_Config` that comes from the XML its section and name of the XML, the register of `MPFS_Registers`, the address and the value written; the known defects of the configurator in them, the design, the inputs and `System_Hash`. Canonical like `system.json`, the registers by name. |
-| `mpfs_config.ads`, `mpfs_config-<child>.ads` | `MPFS_Config` ([below](#mpfs_config)): the register values of the MSS as aggregates of the register package `MPFS_Registers`, one child per group (`Clocks`, `PLL`, `IO`, `L2`, `APB`, `SGMII_Off`, `General`), and the hash stamps in the root. `Preelaborate`. |
-| `system.json` | The check input of the [independent checker](#independent-checker-of-the-pmp) with every key of it unchanged, and the inputs (file and SHA-256 of the XML and of `system.yaml`), the name and board of the system, the clocks (a rate that is not a whole number of Hz as `numerator` and `denominator`), `APBBUS_CR`, `RAM_SHUTDOWN_CR` with the blocks it shuts down, the direct GPIO lines, the channels, the boot sources, the split of the L2 and the reason of an override, whether the PMP is applied, and per partition its profile, mask, `CPU_To_Hart`, console, AMP context, stacks, PLIC sources, contexts and local interrupts and the release masks of `SUBBLK_CLOCK_CR` and `SOFT_RESET_CR`. Canonical like the check input. |
 | `<partition>/mpfs_partition.ads` | `MPFS_Partition` in the [format of the standalone path](#the-package), with the windows of the system, and the sections only a system has: `System` (`CPU_Count`, `CPU_To_Hart`, `Privilege_User`, `Monitor`, `Context`), `Channels` (origin, length and doorbell of each channel the partition is an end of), `Peripherals` (base and length of each block at the address `APBBUS_CR` gives it, the release masks, `Owns`), `Interrupts` (the PLIC sources, the PLIC contexts of its harts, the local interrupts), `PMP` (the unlocked entries of each hart for a prod system; none for dev) and `Stamps`. |
 | `<partition>/mpfs_partition.defsyms` | The [link symbols](#the-link-symbols), with the windows of the partition. |
 | `<partition>/partition.ld` | The placement script: `INCLUDE mpfs-memory.ld`, the region aliases of `ld/sections.ld` for the memories of its code and data (data loaded from the eNVM when the code is there), an `ASSERT` per window that the regions are the windows of this partition, so a link with the list of another partition fails, and `INCLUDE sections.ld`. |
+| `boot/boot_table.ads` | `Boot_Table` ([below](#boot_table)): the harts to start with their partition and entry point, stage 1 of the PMP of each hart, the MPU and the way mask of each master, the PLIC enables, the peripheral releases of each partition, the security profile and the stamps. `Preelaborate`, `No_Elaboration_Code`. |
+| `hw/hw_init.json` | The register values of `./x hw initialize --system` and `--values` ([below](#the-values-of-x-hw-initialize)): per register of `MPFS_Config` that comes from the XML its section and name of the XML, the register of `MPFS_Registers`, the address and the value written; the known defects of the configurator in them, the design, the inputs and `System_Hash`. Canonical like `system.json`, the registers by name. |
+| `mpfs_config.ads`, `mpfs_config-<child>.ads` | `MPFS_Config` ([below](#mpfs_config)): the register values of the MSS as aggregates of the register package `MPFS_Registers`, one child per group (`Clocks`, `PLL`, `IO`, `L2`, `APB`, `SGMII_Off`, `General`), and the hash stamps in the root. `Preelaborate`. |
+| `mpfs_system_map.ads` | `MPFS_System_Map` ([below](#mpfs_system_map)): memories, partitions, domains, windows, channels, the peripherals each partition owns, the split of the L2, the stamps and the static checks over them. `Pure`. |
+| `readback_table.ads`, `readback_table.json` | The table of read-back registers ([below](#the-table-of-read-back-registers)): per register of `MPFS_Config` its address, width, the value expected after the boot software wrote it, the mask of the bits to compare and the class (`exact`, `masked`, `skip`). The JSON is canonical like `system.json`. |
+| `system-report.md` | The system for a reader: inputs and stamps, memory map, domain map, partitions and channels, PMP, MPU, L2, clocks, the budget of each memory, the read-back classes and what no input gives. |
+| `system.json` | The check input of the [independent checker](#independent-checker-of-the-pmp) with every key of it unchanged, and the inputs (file and SHA-256 of the XML and of `system.yaml`), the name and board of the system, the clocks (a rate that is not a whole number of Hz as `numerator` and `denominator`), `APBBUS_CR`, `RAM_SHUTDOWN_CR` with the blocks it shuts down, the direct GPIO lines, the channels, the boot sources, the split of the L2 and the reason of an override, whether the PMP is applied, and per partition its profile, mask, `CPU_To_Hart`, console, AMP context, stacks, PLIC sources, contexts and local interrupts and the release masks of `SUBBLK_CLOCK_CR` and `SOFT_RESET_CR`. Canonical like the check input. |
 
 A partition of a system is a secondary image: the boot loader, or `./x hw initialize` in the lab, sets the MSS
 up, so `Boot_Role` is 0 and the runtime only programs the divisor of its console, which is that of the AHB/APB
@@ -1010,4 +1014,40 @@ file, and the sequence of `hw/mss_init.py` takes its values from it instead of r
 same (`tests/host/gen`). The file must come from the XML as it is: one whose XML has another SHA-256 now is
 refused. There is no default board ([hw/README.md](../hw/README.md), "Initialize").
 
-Not written yet: the system map, the boot table, the table of read-back registers and the report.
+### MPFS_System_Map
+
+`mpfs_system_map.ads` describes the system as a whole with named numbers and Boolean constants only (`Pure`), so
+that each rule is a static `Compile_Time_Error` of the package on its own values: a second check of the rules of
+the generator that does not use its code. It holds the base and length of each memory; per partition its index,
+mask of harts, U mode, monitor and AMP context; per hart its partition (`No_Partition` for none) and whether U mode
+runs on it (a domain is a mode of a hart, `Domain_Count` their number); each window, numbered in the order of
+`system.json`, with origin and length; per channel its window, doorbell and the two partitions at its ends; the
+base and length of each peripheral a partition owns and, per partition and peripheral, whether it owns it (1 or 0);
+the ways of the L2. The checks: two windows of one memory do not overlap, a window lies in its memory, the windows
+of a memory fit into it, a hart belongs to one partition at most, a peripheral to one partition at most, the ways
+of the L2 add up to 16 (`tests/host/gen` breaks each of them).
+
+### Boot_Table
+
+`boot/boot_table.ads` holds what the boot loader sets up before it starts the partitions, from `system.json`:
+per hart whether it is started, its partition and its entry point (the origin of the code window of the
+partition, where `partition.ld` puts `_start`); stage 1 of the PMP of each hart (the 16 entries of the XML for a
+prod system; a dev system sets no PMP register, its entries are 0 and `PMP_Applied` is False); the entries of the
+MPU of each master of the XML (as many as the master has, `Count`), its owner and `MPU_Enabled`; the way mask of
+each master; the PLIC enables (each source of a partition in each PLIC context of its harts); the masks of
+`SUBBLK_CLOCK_CR` and `SOFT_RESET_CR` of each partition; the security profile and the stamps.
+
+Not in the table, because no input gives them: the slots of the images and their load order, and the priority of
+each PLIC source. The table names them in a comment; nothing is filled in for them. The system calls a partition
+may make are not in `MPFS_Partition` for the same reason, nor the bus error unit in `MPFS_Config`.
+
+### The table of read-back registers
+
+`readback_table.ads` (`Readback_Table`) and `readback_table.json` have a check per register of `MPFS_Config`, by
+name (the section and name of the XML, `derived/<register>` for a derived one): the address, the width, the value
+expected after the boot software wrote it (that of `hw/hw_init.json` for a register of the XML, so `SGMII_MODE`
+with bit 22 cleared) and the mask of the bits to compare. The mask is the bits the value sets (the RW fields of
+the XML, every component of a derived register) that also read back what was written according to the SVD
+(`svdread.stable_bits`: read-write, without `readAction` and `modifiedWriteValues`), so the lock bit of a PLL or a
+read-only status field is not compared. The class is `exact` for the whole register, `masked` for a part and
+`skip` for none.
