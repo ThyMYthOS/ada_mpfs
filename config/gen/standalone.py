@@ -9,7 +9,8 @@
                 [--memory lim|scratchpad|envm] [--console C] [--console-init 0|1]
                 [--stack-size N] [--interrupt-stack-size N] [--secondary-stack-size N]
                 [--cache-ways N] [--lim-ways N] [--scratchpad-ways N]
-                [--itim-length N] [--dtim-length N] [--rtc-toggle-hz N] [--omit SYMBOL]
+                [--itim-length N] [--dtim-length N] [--rtc-toggle-hz N]
+                [--envm-origin A] [--lim-origin A] [--scratchpad-origin A] [--omit SYMBOL]
                 [--check] [--output FILE] [--defsyms FILE]
 
 Two files come out of the parameters of `./x build`:
@@ -31,7 +32,9 @@ value that violates a rule of the hardware (a mask of E51 and U54 harts, a stack
 multiple of 16, a console that needs more than one hart, more L2 ways than there are): that is the
 job of the checks in the package, so that the build of the image fails in the compiler with the
 message of the check, in the same way for every generator. --omit leaves one link symbol out, a test
-seam of the negative builds (the link must fail).
+seam of the negative builds (the link must fail); --envm-origin, --lim-origin and --scratchpad-origin move
+the window of the image in its memory, a test seam of the checks of the windows (an image of this tool
+takes its whole memory).
 
 Exit status: 0 ok (with --check: current), 1 not current (--check), 2 invalid arguments.
 """
@@ -51,18 +54,22 @@ from mpfs_gen.target import (
     CONSOLES,
     DEFAULT_STACK_SIZE,
     DTIM_MAX,
+    DTIM_ORIGIN,
     ENVM_LENGTH,
+    ENVM_ORIGIN,
     HARTS,
     INTERRUPT_STACK,
     ITIM_MAX,
     ITIM_ORIGIN,
     ITIM_WINDOW,
+    LIM_ORIGIN,
     MAX_LIM_WAYS,
     MEMORY_PROFILES,
     MEMORY_WAYS,
     NUMBER_OF_HARTS,
     PROFILES,
     RUNTIME_CLOCK_HZ,
+    SCRATCHPAD_ORIGIN,
     SECONDARY_STACK,
     WAY_SIZE,
     WAYS,
@@ -90,11 +97,11 @@ DEFAULT_RTC_TOGGLE_HZ = RUNTIME_CLOCK_HZ
 VALUE_SYMBOLS = (
     "__mpfs_harts_mask", "__mpfs_boot_role", "__stack_size", "__interrupt_stack_size",
     "__mpfs_console_base", "__mpfs_console_init", "__mpfs_console_dlr", "__mpfs_console_dfr",
-    "MPFS_ENVM_LENGTH", "MPFS_DTIM_LENGTH",
+    "MPFS_ENVM_ORIGIN", "MPFS_ENVM_LENGTH", "MPFS_DTIM_LENGTH",
     "MPFS_E51_ITIM_LENGTH", "MPFS_U54_1_ITIM_LENGTH", "MPFS_U54_2_ITIM_LENGTH",
     "MPFS_U54_3_ITIM_LENGTH", "MPFS_U54_4_ITIM_LENGTH",
     "MPFS_LOCAL_ITIM_ORIGIN", "MPFS_LOCAL_ITIM_LENGTH",
-    "MPFS_LIM_LENGTH", "MPFS_SCRATCHPAD_LENGTH",
+    "MPFS_LIM_ORIGIN", "MPFS_LIM_LENGTH", "MPFS_SCRATCHPAD_ORIGIN", "MPFS_SCRATCHPAD_LENGTH",
     "MPFS_DDR_CACHED_LENGTH", "MPFS_DDR_NC_LENGTH", "MPFS_DDR_WCB_LENGTH",
 )
 LAYOUT_SYMBOLS = (
@@ -164,6 +171,9 @@ class Partition:
         self.dtim_length = args.dtim_length
         self.itim_length = [args.itim_length if self.mask >> h & 1 else 0 for h in range(NUMBER_OF_HARTS)]
         self.rtc_toggle_hz = args.rtc_toggle_hz
+        self.envm_origin = args.envm_origin
+        self.lim_origin = args.lim_origin
+        self.scratchpad_origin = args.scratchpad_origin
         self.omit = args.omit
 
     @property
@@ -213,6 +223,7 @@ class Partition:
             "__mpfs_console_init": str(self.console_init),
             "__mpfs_console_dlr": str(dlr),
             "__mpfs_console_dfr": str(dfr),
+            "MPFS_ENVM_ORIGIN": hex(self.envm_origin),
             "MPFS_ENVM_LENGTH": hex(ENVM_LENGTH),
             "MPFS_DTIM_LENGTH": hex(self.dtim_length),
             "MPFS_E51_ITIM_LENGTH": hex(self.itim_length[0]),
@@ -222,7 +233,9 @@ class Partition:
             "MPFS_U54_4_ITIM_LENGTH": hex(self.itim_length[4]),
             "MPFS_LOCAL_ITIM_ORIGIN": hex(origin),
             "MPFS_LOCAL_ITIM_LENGTH": hex(local_length),
+            "MPFS_LIM_ORIGIN": hex(self.lim_origin),
             "MPFS_LIM_LENGTH": hex(self.lim_length),
+            "MPFS_SCRATCHPAD_ORIGIN": hex(self.scratchpad_origin),
             "MPFS_SCRATCHPAD_LENGTH": hex(self.scratchpad_length),
             "MPFS_DDR_CACHED_LENGTH": "0",
             "MPFS_DDR_NC_LENGTH": "0",
@@ -326,13 +339,28 @@ def render_package(part: Partition) -> str:
     out += constant("LIM_Ways", str(part.lim_ways), "Ways used as LIM (L2 addressed as SRAM).")
     out += constant("Scratchpad_Ways", str(part.scratchpad_ways))
     out += constant("Max_LIM_Ways", str(MAX_LIM_WAYS), "At least one way stays cache.")
+    out += constant("Way_Size", hexa(WAY_SIZE), "Bytes of one way, 128 KB.")
+    out += [""]
+    out += ada.comment("The windows of the partition: the origin and the length of each region it owns, a "
+                       "length of 0 for one it does not own. The origins of the eNVM, the LIM and the "
+                       "scratchpad are link symbols, the bases are those of the memories.")
+    out += constant("ENVM_Base", hexa(ENVM_ORIGIN))
+    out += constant("ENVM_Size", hexa(ENVM_LENGTH), "The eNVM above the reset vector.")
+    out += constant("ENVM_Origin", hexa(part.envm_origin))
+    out += constant("ENVM_Length", hexa(ENVM_LENGTH))
+    out += constant("LIM_Base", hexa(LIM_ORIGIN))
+    out += constant("LIM_Origin", hexa(part.lim_origin))
     out += constant("LIM_Length", hexa(part.lim_length))
+    out += constant("Scratchpad_Base", hexa(SCRATCHPAD_ORIGIN))
+    out += constant("Scratchpad_Origin", hexa(part.scratchpad_origin))
     out += constant("Scratchpad_Length", hexa(part.scratchpad_length))
+    out += constant("DTIM_Origin", hexa(DTIM_ORIGIN))
     out += constant("DTIM_Length", hexa(part.dtim_length), "The E51 only.")
     out += constant("DTIM_Max", hexa(DTIM_MAX))
     for hart in range(NUMBER_OF_HARTS):
-        out += constant(f"ITIM_Length_{hart}", hexa(part.itim_length[hart]),
+        out += constant(f"ITIM_Origin_{hart}", hexa(ITIM_ORIGIN + ITIM_WINDOW * hart),
                         f"The ITIM of hart {hart}." if hart in (0, 1) else "")
+        out += constant(f"ITIM_Length_{hart}", hexa(part.itim_length[hart]))
     for hart in range(NUMBER_OF_HARTS):
         out += constant(f"ITIM_Max_{hart}", hexa(ITIM_MAX[hart]), "E51: 8 KB, U54: 28 KB." if hart == 0 else "")
     out += constant("SMP_Available", "0", "1 once the runtime has more than one CPU.")
@@ -377,6 +405,15 @@ def render_package(part: Partition) -> str:
                  "the L2 ways (cache, LIM, scratchpad) must add up to 16")
     out += check("LIM_Ways_Above_15", "LIM_Ways > Max_LIM_Ways",
                  "at most 15 L2 ways can be LIM: one way stays cache")
+    out += check("ENVM_Window_Outside",
+                 "ENVM_Origin < ENVM_Base\n       or else ENVM_Origin + ENVM_Length > ENVM_Base + ENVM_Size",
+                 "the eNVM window lies outside the eNVM")
+    out += check("LIM_Window_Outside",
+                 "LIM_Origin < LIM_Base\n       or else LIM_Origin + LIM_Length > LIM_Base + LIM_Ways * Way_Size",
+                 "the LIM window lies outside the LIM ways of the L2")
+    out += check("Scratchpad_Win_Outside",
+                 "Scratchpad_Origin < Scratchpad_Base\n       or else Scratchpad_Origin + Scratchpad_Length >\n         Scratchpad_Base + Scratchpad_Ways * Way_Size",
+                 "the scratchpad window lies outside the scratchpad ways of the L2")
     out += check("DTIM_Not_On_E51",
                  "DTIM_Length /= 0 and then Harts_Mask mod 2 = 0",
                  "the DTIM exists on the E51 only")
@@ -419,6 +456,12 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--dtim-length", type=number, default=0, help="bytes of DTIM (E51)")
     p.add_argument("--rtc-toggle-hz", type=number, default=DEFAULT_RTC_TOGGLE_HZ,
                    help="frequency of the RTC clock (mtime) in Hz (default: 1 MHz; the runtime has to agree)")
+    p.add_argument("--envm-origin", type=number, default=ENVM_ORIGIN,
+                   help="the origin of the eNVM window (test seam; default: the base of the eNVM)")
+    p.add_argument("--lim-origin", type=number, default=LIM_ORIGIN,
+                   help="the origin of the LIM window (test seam; default: the base of the LIM)")
+    p.add_argument("--scratchpad-origin", type=number, default=SCRATCHPAD_ORIGIN,
+                   help="the origin of the scratchpad window (test seam; default: the base of the scratchpad)")
     p.add_argument("--omit", choices=VALUE_SYMBOLS, help="leave this link symbol out (test seam: the link must fail)")
     cli.add_check(p, "compare with the committed outputs instead of writing them")
     cli.add_output(p, DEFAULT_OUTPUT, "the package (default: build/partition/mpfs_partition.ads)")

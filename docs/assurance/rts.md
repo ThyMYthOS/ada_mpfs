@@ -78,7 +78,7 @@ every console. Requirement RTS-004.
 | `__mpfs_console_base`, `_init`, `_dlr`, `_dfr` | The MMUART of the console (0: none), whether the runtime programs it, the divisor and its fraction. | `System.Text_IO` |
 | `__mpfs_harts_mask` | Bit n set: hart n belongs to the partition. A hart outside the mask is parked in `wfi`. | `start.S`, `sections.ld` (debug constant) |
 | `__stack_size`, `__interrupt_stack_size` | The stack of the environment task and the interrupt stack (the size, exactly: RTS-022). | `sections.ld` |
-| `MPFS_*_LENGTH`, `MPFS_LOCAL_ITIM_ORIGIN` | The lengths of the regions (the origins are literals). | `mpfs-memory.ld` |
+| `MPFS_*_LENGTH`, `MPFS_ENVM_ORIGIN`, `MPFS_LIM_ORIGIN`, `MPFS_SCRATCHPAD_ORIGIN`, `MPFS_LOCAL_ITIM_ORIGIN` | The lengths of the regions, the origins of the windows in the shared memories (the other origins are literals). | `mpfs-memory.ld` |
 
 The rules: there are no defaults, so a missing symbol is a link error ("undefined reference" or
 "undefined symbol ... referenced in expression"); an invalid value is stopped by an `ASSERT` of the

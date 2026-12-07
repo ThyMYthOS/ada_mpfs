@@ -87,17 +87,39 @@ package MPFS_Partition is
    Scratchpad_Ways          : constant := 0;
    Max_LIM_Ways             : constant := 15;
    --  At least one way stays cache.
+   Way_Size                 : constant := 16#0002_0000#;
+   --  Bytes of one way, 128 KB.
+
+   --  The windows of the partition: the origin and the length of each region
+   --  it owns, a length of 0 for one it does not own. The origins of the
+   --  eNVM, the LIM and the scratchpad are link symbols, the bases are those
+   --  of the memories.
+   ENVM_Base                : constant := 16#2022_0100#;
+   ENVM_Size                : constant := 16#0001_FF00#;
+   --  The eNVM above the reset vector.
+   ENVM_Origin              : constant := 16#2022_0100#;
+   ENVM_Length              : constant := 16#0001_FF00#;
+   LIM_Base                 : constant := 16#0800_0000#;
+   LIM_Origin               : constant := 16#0800_0000#;
    LIM_Length               : constant := 16#001E_0000#;
+   Scratchpad_Base          : constant := 16#0A00_0000#;
+   Scratchpad_Origin        : constant := 16#0A00_0000#;
    Scratchpad_Length        : constant := 16#0#;
+   DTIM_Origin              : constant := 16#0100_0000#;
    DTIM_Length              : constant := 16#2000#;
    --  The E51 only.
    DTIM_Max                 : constant := 16#2000#;
-   ITIM_Length_0            : constant := 16#2000#;
+   ITIM_Origin_0            : constant := 16#0180_0000#;
    --  The ITIM of hart 0.
-   ITIM_Length_1            : constant := 16#0#;
+   ITIM_Length_0            : constant := 16#2000#;
+   ITIM_Origin_1            : constant := 16#0180_8000#;
    --  The ITIM of hart 1.
+   ITIM_Length_1            : constant := 16#0#;
+   ITIM_Origin_2            : constant := 16#0181_0000#;
    ITIM_Length_2            : constant := 16#0#;
+   ITIM_Origin_3            : constant := 16#0181_8000#;
    ITIM_Length_3            : constant := 16#0#;
+   ITIM_Origin_4            : constant := 16#0182_0000#;
    ITIM_Length_4            : constant := 16#0#;
    ITIM_Max_0               : constant := 16#2000#;
    --  E51: 8 KB, U54: 28 KB.
@@ -186,6 +208,28 @@ package MPFS_Partition is
    pragma Compile_Time_Error
      (LIM_Ways_Above_15,
       "at most 15 L2 ways can be LIM: one way stays cache");
+
+   ENVM_Window_Outside      : constant Boolean :=
+     ENVM_Origin < ENVM_Base
+       or else ENVM_Origin + ENVM_Length > ENVM_Base + ENVM_Size;
+   pragma Compile_Time_Error
+     (ENVM_Window_Outside,
+      "the eNVM window lies outside the eNVM");
+
+   LIM_Window_Outside       : constant Boolean :=
+     LIM_Origin < LIM_Base
+       or else LIM_Origin + LIM_Length > LIM_Base + LIM_Ways * Way_Size;
+   pragma Compile_Time_Error
+     (LIM_Window_Outside,
+      "the LIM window lies outside the LIM ways of the L2");
+
+   Scratchpad_Win_Outside   : constant Boolean :=
+     Scratchpad_Origin < Scratchpad_Base
+       or else Scratchpad_Origin + Scratchpad_Length >
+         Scratchpad_Base + Scratchpad_Ways * Way_Size;
+   pragma Compile_Time_Error
+     (Scratchpad_Win_Outside,
+      "the scratchpad window lies outside the scratchpad ways of the L2");
 
    DTIM_Not_On_E51          : constant Boolean :=
      DTIM_Length /= 0 and then Harts_Mask mod 2 = 0;

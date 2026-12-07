@@ -5,9 +5,14 @@
  * mpfs-memory.ld -- the one MEMORY block shared by every memory profile and
  * every partition.
  *
- * Every ORIGIN below is a LITERAL: it *is* the SoC -- a base address does not
- * change with how an image is configured, only with which chip it targets, and
- * this repository targets exactly one chip.
+ * The ORIGIN of a memory that the partitions of a system share is a SYMBOL:
+ * the eNVM, the L2 LIM and the scratchpad hold the windows of several
+ * partitions, and the region of an image is the window of its partition there
+ * (MPFS_ENVM_ORIGIN, MPFS_LIM_ORIGIN, MPFS_SCRATCHPAD_ORIGIN; an image built
+ * without a system description takes the whole memory, so the base). Every
+ * other ORIGIN is a LITERAL: a local memory belongs to one hart, and a window
+ * there starts at its base, and the DDR aliases are not placed in yet
+ * (config/README.md, "The windows").
  *
  * Every LENGTH that is not fixed by the SoC itself is a SYMBOL, supplied by
  * the image via -Wl,--defsym=. Lengths vary because the memory system
@@ -32,8 +37,9 @@
 
 MEMORY
 {
-	/* Non-volatile boot source. (rx): never a placement for writable data. */
-	envm        (rx)  : ORIGIN = 0x20220100, LENGTH = MPFS_ENVM_LENGTH
+	/* Non-volatile boot source, from 0x2022_0100. (rx): never a placement for
+	 * writable data. */
+	envm        (rx)  : ORIGIN = MPFS_ENVM_ORIGIN, LENGTH = MPFS_ENVM_LENGTH
 
 	/* E51-only local data window (L1-D cache/SRAM split). */
 	/* MPFS_DTIM_LENGTH is the WHOLE E51 DTIM; a reserved tail would be carved
@@ -56,12 +62,13 @@ MEMORY
 	local_itim  (rwx) : ORIGIN = MPFS_LOCAL_ITIM_ORIGIN, LENGTH = MPFS_LOCAL_ITIM_LENGTH
 
 	/* L2, addressed as directly-addressable SRAM (the ways not enabled as
-	 * cache). 1920 KB at reset, needing zero L2 configuration. */
-	l2lim       (rwx) : ORIGIN = 0x08000000, LENGTH = MPFS_LIM_LENGTH
+	 * cache), from 0x0800_0000. 1920 KB at reset, needing zero L2
+	 * configuration. */
+	l2lim       (rwx) : ORIGIN = MPFS_LIM_ORIGIN, LENGTH = MPFS_LIM_LENGTH
 
-	/* L2, addressed as pinned cache ways (cacheable, 0 at reset -- creating
-	 * one takes ways away from LIM). */
-	scratchpad  (rwx) : ORIGIN = 0x0A000000, LENGTH = MPFS_SCRATCHPAD_LENGTH
+	/* L2, addressed as pinned cache ways from 0x0A00_0000 (cacheable, 0 at
+	 * reset -- creating one takes ways away from LIM). */
+	scratchpad  (rwx) : ORIGIN = MPFS_SCRATCHPAD_ORIGIN, LENGTH = MPFS_SCRATCHPAD_LENGTH
 
 	/* DDR, 32-bit aliases. LENGTH = 0 is the vendor's own idiom for "alias
 	 * absent". */

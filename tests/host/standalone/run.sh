@@ -16,7 +16,8 @@
 #     and U54, a mask that names no hart, a boot role above 1, a stack, interrupt stack or secondary
 #     stack size that is not a multiple of 16, the console ram_fifo
 #     before SMP exists, L2 ways that do not add up to 16, more than 15 LIM ways, a DTIM on a U54 or
-#     above 8 KB, an ITIM larger than that of its hart. And the controls: the same build without a
+#     above 8 KB, an ITIM larger than that of its hart, a window of the eNVM, the LIM or the scratchpad
+#     outside its memory. And the controls: the same build without a
 #     fault, and the parameters of ./x build reaching the image.
 #
 # The builds are skipped when the pinned GNAT, zstd or GNU tar is missing. Exits non-zero on any failure.
@@ -132,6 +133,9 @@ negative dtim_on_u54 u54 "the DTIM exists on the E51 only" --dtim-length 0x1000
 negative dtim_too_large e51 "the DTIM of the E51 is 8 KB at most" --dtim-length 0x4000
 negative itim_too_large_e51 e51 "the ITIM of E51 is larger than the ITIM of that hart" --itim-length 0x4000
 negative itim_too_large_u54 u54 "the ITIM of U54 hart 1 is larger than the ITIM of that hart" --itim-length 0x8000
+negative envm_window_outside e51 "the eNVM window lies outside the eNVM" --envm-origin 0x20220200
+negative lim_window_outside e51 "the LIM window lies outside the LIM ways of the L2" --lim-origin 0x08001000
+negative scratchpad_window_outside e51 "the scratchpad window lies outside the scratchpad ways of the L2" --memory scratchpad --scratchpad-origin 0x09ff0000
 
 # only the check that names the fault fires: the way sum is 16 for lim_ways_above_15
 grep -q 'must add up to 16' "$work/neg-lim_ways_above_15.log" \

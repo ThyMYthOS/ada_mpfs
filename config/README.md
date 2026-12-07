@@ -43,7 +43,7 @@ missing or differs from what the parameters give.
 | `--stack-size N` | `--stack-size` | 16384 | `__stack_size` |
 | `--interrupt-stack-size N` | `--interrupt-stack-size` | by profile: 8192, 8192, 12912 | `__interrupt_stack_size`: the size of the interrupt stack, exactly (the `embedded` profile has the larger default because the first unwind inside a trap runs on it: `crates/mpfs_rts/README.md`, "Interrupt stack") |
 | `--secondary-stack-size N` | `--secondary-stack-size` | by profile: 16384, 8192, 16384 | `Secondary_Stack_Size` (checked; not a link symbol, the runtime takes the default of its profile) |
-| `-- OPTION...` | `--cache-ways`, `--lim-ways`, `--scratchpad-ways`, `--itim-length`, `--dtim-length`, `--omit` | by memory profile, 0, 0 | the L2 ways, the ITIM of each hart of the mask, the DTIM, a link symbol left out |
+| `-- OPTION...` | `--cache-ways`, `--lim-ways`, `--scratchpad-ways`, `--itim-length`, `--dtim-length`, `--omit`, `--envm-origin`, `--lim-origin`, `--scratchpad-origin` | by memory profile, 0, 0, the base of the memory | the L2 ways, the ITIM of each hart of the mask, the DTIM, a link symbol left out, a window moved in its memory (the last four are test seams of the negative builds) |
 
 `./x build` passes everything after `--` to the tool unchanged, and the `PARTITION_OPTS=` of an example's
 `example.conf` before that. `IMAGE_<main>=` gives one main of an example options of its own (a console per main in
@@ -83,7 +83,8 @@ profile, and any application can be built in either role. The default of the too
 | `__mpfs_console_init` | 1 the runtime brings the console MMUART up (divisor, format, FIFOs, and on a primary image its clock and reset in `SYSREG`), 0 whoever set the MSS up has done all of it and no register but the data port is written | the list |
 | `__mpfs_harts_mask` | mask of the partition, bit n is hart n | the list |
 | `__stack_size`, `__interrupt_stack_size` | stack sizes in bytes: the stack of the environment task and the interrupt stack (the size, not a limit: `ld/sections.ld` reserves exactly this for an image that links `System.BB.Interrupts`, none for another) | the list |
-| `MPFS_ENVM_LENGTH`, `MPFS_DTIM_LENGTH`, `MPFS_E51_ITIM_LENGTH`, `MPFS_U54_1_ITIM_LENGTH` to `MPFS_U54_4_ITIM_LENGTH`, `MPFS_LIM_LENGTH`, `MPFS_SCRATCHPAD_LENGTH`, `MPFS_DDR_CACHED_LENGTH`, `MPFS_DDR_NC_LENGTH`, `MPFS_DDR_WCB_LENGTH` | the lengths of the regions of `ld/mpfs-memory.ld` (the origins are literals there) | the list |
+| `MPFS_ENVM_LENGTH`, `MPFS_DTIM_LENGTH`, `MPFS_E51_ITIM_LENGTH`, `MPFS_U54_1_ITIM_LENGTH` to `MPFS_U54_4_ITIM_LENGTH`, `MPFS_LIM_LENGTH`, `MPFS_SCRATCHPAD_LENGTH`, `MPFS_DDR_CACHED_LENGTH`, `MPFS_DDR_NC_LENGTH`, `MPFS_DDR_WCB_LENGTH` | the lengths of the regions of `ld/mpfs-memory.ld` | the list |
+| `MPFS_ENVM_ORIGIN`, `MPFS_LIM_ORIGIN`, `MPFS_SCRATCHPAD_ORIGIN` | the origins of the windows in the memories that partitions share ([the windows](#the-windows)) | the list |
 | `MPFS_LOCAL_ITIM_ORIGIN`, `MPFS_LOCAL_ITIM_LENGTH` | the ITIM of the first hart of the mask; a window of length 0 keeps the origin of the E51 window | the list |
 
 A value symbol that is missing stops the link (an undefined reference, or an undefined symbol in the linker script);
@@ -92,13 +93,41 @@ script, because a check there would hide the undefined reference: the package ch
 their own asserts (a stack size that is not a multiple of 16, an empty region, a mask that names no hart) as a
 second line.
 
+### The windows
+
+A partition owns windows in the memories: its code and data, its stacks and heap, `fast_text` in the ITIM of
+its harts, the DTIM, and the channels it is an end of. Every window has an origin and a length, and the rule
+of which of them is a link symbol is what the linker scripts need:
+
+- **A link symbol** (and a named number of the package) is the origin and the length of a window that the
+  linker fills, in a memory that the partitions of a system share: the eNVM (`MPFS_ENVM_ORIGIN`,
+  `MPFS_ENVM_LENGTH`), the LIM (`MPFS_LIM_ORIGIN`, `MPFS_LIM_LENGTH`) and the scratchpad
+  (`MPFS_SCRATCHPAD_ORIGIN`, `MPFS_SCRATCHPAD_LENGTH`). The region of that name in `ld/mpfs-memory.ld` is
+  the window, so the placement script puts the image there and the linker refuses an image that overflows
+  it. An image without a system description takes the whole memory: the origin is its base, the length that
+  of the memory (the LIM and the scratchpad by their L2 ways).
+- **A literal origin and a length symbol** are the local memories: the ITIM of each hart and the DTIM of the
+  E51 belong to one hart, so a window there starts at the base of the memory
+  (`MPFS_E51_ITIM_LENGTH` and the others, `MPFS_DTIM_LENGTH`; `MPFS_LOCAL_ITIM_ORIGIN` names the ITIM of the
+  first hart of the mask for the placement scripts). The package has the origins as named numbers too.
+- **Only a named number** is what no linker script places: the channels of the partition (their origin and
+  length, from the configuration generator; an image without a system description has none). The stacks and
+  the heap lie in the window of the data (`REGION_RAM` of `ld/sections.ld`); the linker places them, so their
+  sizes are named numbers and their addresses the layout symbols.
+
+The checks of the package keep each window inside its memory (the LIM and the scratchpad as large as their
+L2 ways); the configuration generator also checks that the windows of different partitions do not overlap
+([derived system](#derived-system)).
+
 ### The package
 
 The values are named numbers: `Harts_Mask`, `Boot_Role`, `Console_Kind` (`Console_None`, `Console_MMUART`,
 `Console_RAM_FIFO`), `Console_Base`, `Console_Init`, `Console_Divisor`, `Console_Fraction`, `Stack_Size`,
-`Interrupt_Stack_Size`, `Secondary_Stack_Size`, `Clocks.Rtc_Toggle_Hz`, `Cache_Ways`, `LIM_Ways`, `Scratchpad_Ways`, `LIM_Length`,
-`Scratchpad_Length`, `DTIM_Length`, `ITIM_Length_0` to `ITIM_Length_4`, `SMP_Available`, and the constants that the
-checks compare with (`L2_Ways`, `Max_LIM_Ways`, `DTIM_Max`, `ITIM_Max_0` to `ITIM_Max_4`). Excerpt for an E51 with the
+`Interrupt_Stack_Size`, `Secondary_Stack_Size`, `Clocks.Rtc_Toggle_Hz`, `Cache_Ways`, `LIM_Ways`, `Scratchpad_Ways`,
+the windows (`ENVM_Origin`, `ENVM_Length`, `LIM_Origin`, `LIM_Length`, `Scratchpad_Origin`, `Scratchpad_Length`,
+`DTIM_Origin`, `DTIM_Length`, `ITIM_Origin_0` to `ITIM_Origin_4`, `ITIM_Length_0` to `ITIM_Length_4`),
+`SMP_Available`, and the constants that the checks compare with (`L2_Ways`, `Max_LIM_Ways`, `Way_Size`, `ENVM_Base`,
+`ENVM_Size`, `LIM_Base`, `Scratchpad_Base`, `DTIM_Max`, `ITIM_Max_0` to `ITIM_Max_4`). Excerpt for an E51 with the
 defaults:
 
 ```ada
@@ -131,6 +160,7 @@ __mpfs_console_base=0x20000000
 __mpfs_console_init=1
 __mpfs_console_dlr=22
 __mpfs_console_dfr=0
+MPFS_ENVM_ORIGIN=0x20220100
 MPFS_ENVM_LENGTH=0x1ff00
 ...
 ```
@@ -158,6 +188,9 @@ image.
 | a DTIM in a partition without the E51 | the DTIM exists on the E51 only | `dtim_on_u54` |
 | a DTIM above 8 KB | the DTIM of the E51 is 8 KB at most | `dtim_too_large` |
 | the ITIM of a hart above the size of its ITIM (E51 8 KB, U54 28 KB) | the ITIM of E51 (or U54 hart n) is larger than the ITIM of that hart | `itim_too_large_e51`, `itim_too_large_u54` |
+| the eNVM window outside the eNVM | the eNVM window lies outside the eNVM | `envm_window_outside` |
+| the LIM window outside the LIM of the L2 ways | the LIM window lies outside the LIM ways of the L2 | `lim_window_outside` |
+| the scratchpad window outside the scratchpad of the L2 ways | the scratchpad window lies outside the scratchpad ways of the L2 | `scratchpad_window_outside` |
 
 The negative builds are in `tests/host/standalone` (`./x build trap_test` with a partition that breaks the rule).
 `tests/host/rts_boot` has the linker-level ones, which go through the linker scripts without the Ada checks.
