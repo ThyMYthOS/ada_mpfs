@@ -14,7 +14,8 @@ works with the configuration generator.
 **Images that run together.** The tool describes one partition, one image. Nothing compares the memory regions
 of two images that run on the same board, so the LIM regions of such images must be kept apart by hand. The
 configuration generator places and checks the windows of the partitions of a system description
-([derived system](#derived-system)); its emitters, which will hand the origins to the images, do not exist yet.
+([derived system](#derived-system)) and writes the two files of each partition with the windows of the
+system ([emitted files](#emitted-files)).
 
 ### The two files
 
@@ -885,8 +886,8 @@ way masks of the XML and `l2.cache_partitioning` (`l2.cache_partitioning`: hart,
 of each entry of the XML with its index). Every range is `base` and `length` in bytes. The checker takes the
 entries of each MPU and the bypass of the SCB from the MSS TRM itself, not from the input. `l2.cache_partitioning`
 and `mpu` were added to version 1; a reader that does not know them ignores them. The JSON is canonical (keys sorted, an indent
-of one, a newline at the end, the lists in a fixed order), the same bytes for the same system. `system.json`,
-which the emitters will write, takes these keys over unchanged and adds its own; the checker ignores keys it
+of one, a newline at the end, the lists in a fixed order), the same bytes for the same system. `system.json`
+([emitted files](#emitted-files)) takes these keys over unchanged and adds its own; the checker ignores keys it
 does not know. `--check-json` writes the file for a system that breaks rules too, then reports the rules as
 `--check` does (status 2), so that the checker sees what the generator refuses.
 
@@ -936,3 +937,35 @@ asserts the same findings (severity, code and path), so the same verdict. The ra
 entries (every address mode, small and whole-space regions, entries beyond the hardware), owners of DMA masters,
 way masks and cache partitionings, and the suite asserts that each rule of the MPU and the way masks fires in some
 of them.
+
+## Emitted files
+
+`mpfs_gen gen` derives a system description ([derived system](#derived-system)) and writes its files; a system
+that breaks a rule is not written. The output goes to `build/gen/<system>` (the name of the directory of
+`system.yaml`) or to `--out`; `--check` compares instead of writing (status 1 for a file that is missing or not
+current).
+
+```sh
+python3 config/gen/mpfs_gen gen systems/amp_c/system.yaml          # build/gen/amp_c
+python3 config/gen/mpfs_gen gen --check systems/amp_c/system.yaml  # compare
+```
+
+| File | Content |
+|---|---|
+| `system.json` | The check input of the [independent checker](#independent-checker-of-the-pmp) with every key of it unchanged, and the inputs (file and SHA-256 of the XML and of `system.yaml`), the name and board of the system, the clocks (a rate that is not a whole number of Hz as `numerator` and `denominator`), `APBBUS_CR`, `RAM_SHUTDOWN_CR` with the blocks it shuts down, the direct GPIO lines, the channels, the boot sources, the split of the L2 and the reason of an override, whether the PMP is applied, and per partition its profile, mask, `CPU_To_Hart`, console, AMP context, stacks, PLIC sources, contexts and local interrupts and the release masks of `SUBBLK_CLOCK_CR` and `SOFT_RESET_CR`. Canonical like the check input. |
+| `<partition>/mpfs_partition.ads` | `MPFS_Partition` in the [format of the standalone path](#the-package), with the windows of the system, and the sections only a system has: `System` (`CPU_Count`, `CPU_To_Hart`, `Privilege_User`, `Monitor`, `Context`), `Channels` (origin, length and doorbell of each channel the partition is an end of), `Peripherals` (base and length of each block at the address `APBBUS_CR` gives it, the release masks, `Owns`), `Interrupts` (the PLIC sources, the PLIC contexts of its harts, the local interrupts), `PMP` (the unlocked entries of each hart for a prod system; none for dev) and `Stamps`. |
+| `<partition>/mpfs_partition.defsyms` | The [link symbols](#the-link-symbols), with the windows of the partition. |
+| `<partition>/partition.ld` | The placement script: `INCLUDE mpfs-memory.ld`, the region aliases of `ld/sections.ld` for the memories of its code and data (data loaded from the eNVM when the code is there), an `ASSERT` per window that the regions are the windows of this partition, so a link with the list of another partition fails, and `INCLUDE sections.ld`. |
+
+A partition of a system is a secondary image: the boot loader, or `./x hw initialize` in the lab, sets the MSS
+up, so `Boot_Role` is 0 and the runtime only programs the divisor of its console, which is that of the AHB/APB
+clock of the XML for 115200 baud (the clock divided by 16 times the baud rate, the fraction rounded to the
+nearest 64th).
+
+**The stamps.** `XML_SHA256` and `YAML_SHA256` are the SHA-256 of the two inputs, `Generator_Version` is
+`git describe --always --dirty` of the repository (`--generator-version` sets it) and `System_Hash` the SHA-256
+of `system.json`. The version is not part of `system.json`, so `System_Hash` names the system, not the tool that
+wrote it. The same inputs and version give the same bytes in every file.
+
+Not written yet: the MSS configuration (`MPFS_Config`), the system map, the boot table, the table of read-back
+registers, the report and the initialisation values of `./x hw initialize`.

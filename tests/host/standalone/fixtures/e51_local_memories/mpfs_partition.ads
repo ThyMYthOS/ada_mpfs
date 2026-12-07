@@ -53,7 +53,7 @@ package MPFS_Partition is
    Console_Kind             : constant := 1;
    --  The console is mmuart4.
    Console_Base             : constant := 16#2010_6000#;
-   --  The LO base of the MMUART; 0 without one.
+   --  The base of the MMUART; 0 without one.
    Console_Init             : constant := 0;
    --  1 the runtime brings the port up (clock and reset too on a primary
    --  image); 0 it is done.

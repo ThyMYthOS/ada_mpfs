@@ -244,3 +244,21 @@ requirements:
       partitionings among them, it reports the same findings as the generator.
     tsf: false
     source: config/README.md
+  - id: GEN-020
+    text: >-
+      `mpfs_gen gen` writes, for a system description that breaks no rule, the package MPFS_Partition, the
+      list of link symbols and a placement script for each partition, in the format of the standalone path,
+      with the windows, channels, peripherals, PLIC sources and contexts of the derived system and, for a prod
+      system only, the unlocked PMP entries of each hart; the package compiles with the runtime of its hart
+      class and the placement script links only with the list of its own partition. `--check` reports a
+      file that is missing or not current.
+    tsf: false
+    source: config/README.md
+  - id: GEN-021
+    text: >-
+      `mpfs_gen gen` writes system.json, which holds the check input of tools/pmp_check with every key and
+      value of it unchanged, and stamps every package with the SHA-256 of the MSS Configurator XML and of
+      system.yaml, the version of the generator and System_Hash, the SHA-256 of system.json, which does not
+      hold the version. The same inputs and version give the same bytes in every file.
+    tsf: false
+    source: config/README.md

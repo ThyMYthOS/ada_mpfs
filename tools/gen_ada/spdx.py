@@ -13,6 +13,7 @@ The styles are the comment syntaxes of the generated files:
   ada     `--  tag`, one per line (Ada, GPR)
   shell   `# tag`, one per line (shell, Python, YAML, TOML)
   xml     `<!--`, the tags, `-->` (XML, SVD, Markdown, HTML)
+  ld      `/*`, the tags, `*/` (linker scripts)
 """
 
 COPYRIGHT = "2026 Manuel Stahl <thymythos@googlemail.com>"
@@ -23,7 +24,7 @@ COPYRIGHT_TAG = _PREFIX + "-FileCopyrightText:"
 LICENSE_TAG = _PREFIX + "-License-Identifier:"
 
 _LINE_PREFIX = {"ada": "--  ", "shell": "# ", "python": "# ", "yaml": "# "}
-_BLOCK = {"xml": ("<!--", "-->"), "markdown": ("<!--", "-->"), "html": ("<!--", "-->")}
+_BLOCK = {"xml": ("<!--", "-->"), "markdown": ("<!--", "-->"), "html": ("<!--", "-->"), "ld": ("/*", "*/")}
 
 
 def lines(licence: str, copyright_text: str = COPYRIGHT) -> list[str]:

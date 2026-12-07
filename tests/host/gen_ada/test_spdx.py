@@ -42,6 +42,12 @@ def _():
         assert spdx.header(style, "CC-BY-4.0") == want, style
 
 
+@case("ld: one C comment block")
+def _():
+    want = f"/*\n{COPYRIGHT_TAG} {OWNER}\n{LICENSE_TAG} Apache-2.0\n*/\n"
+    assert spdx.header("ld", "Apache-2.0") == want
+
+
 @case("another copyright text")
 def _():
     assert spdx.lines("MIT", "2030 Someone") == [f"{COPYRIGHT_TAG} 2030 Someone", f"{LICENSE_TAG} MIT"]

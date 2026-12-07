@@ -21,6 +21,13 @@
                                                        also write the input of the independent checker
                                                        of the PMP (tools/pmp_check, system_json.py) to
                                                        OUT, a refused system's too; then as --check
+  python3 config/gen/mpfs_gen gen [--out DIR] [--check] [--xml XML] [--svd SVD] [--pmp-entries 8|16]
+                                 [--generator-version V] FILE...
+                                                       derive the systems and write their files to DIR
+                                                       (default build/gen/<system>, the directory of the
+                                                       description; --check: compare instead of writing;
+                                                       config/README.md, "Emitted files"); a system that
+                                                       breaks a rule is not written
   python3 config/gen/mpfs_gen pmp [--svd SVD] [--ada FILE [--check]] XML
                                                        print the PMP entries of each hart that the XML
                                                        sets; --ada writes them as the Ada package
@@ -64,6 +71,8 @@ from mpfs_gen import (
 )
 from mpfs_gen.checks import DerivationError, DiagnosticError
 from mpfs_gen.derive import Derived
+from mpfs_gen.emit import stamps as stamps_
+from mpfs_gen.emit import system as emit
 from mpfs_gen.model import MssConfiguration, System, XmlRegister
 
 TOOL = "mpfs_gen"
@@ -95,6 +104,15 @@ def parser() -> argparse.ArgumentParser:
     der.add_argument("--check-json", type=Path, metavar="OUT",
                      help="write the input of tools/pmp_check to OUT (one FILE), then check as --check")
     der.add_argument("files", nargs="+", type=Path)
+    gen = sub.add_parser("gen", help="derive systems and write their files")
+    gen.add_argument("--out", type=Path, help="the output directory (one FILE; default: build/gen/<system>)")
+    cli.add_check(gen, help="compare with the files in the output directory instead of writing them")
+    gen.add_argument("--xml", type=Path, help="the MSS Configurator XML (default: that of the description)")
+    gen.add_argument("--svd", type=Path, help="the merged SVD (default: build/svd, made current)")
+    gen.add_argument("--pmp-entries", type=int, choices=(target.QEMU_PMP_ENTRIES, target.PMP_ENTRIES),
+                     default=target.PMP_ENTRIES, help="the PMP entries per hart of the target (8: QEMU)")
+    gen.add_argument("--generator-version", help="the version stamp (default: git describe of the repository)")
+    gen.add_argument("files", nargs="+", type=Path)
     pm = sub.add_parser("pmp", help="the PMP entries of each hart that an XML sets")
     pm.add_argument("--svd", type=Path, help="the merged SVD (default: build/svd, made current)")
     pm.add_argument("--ada", type=Path, help="write the Ada package Pmp_Xml to this file")
@@ -259,6 +277,38 @@ def check_json(path: Path, xml: Path | None, svd: Path, pmp_entries: int, out: P
     return d
 
 
+def shown(path: Path) -> str:
+    """<path> relative to the root of the repository where it lies below it, else as given: how the outputs
+    name an input, the same from any working directory."""
+    resolved = path.resolve()
+    return str(resolved.relative_to(ROOT)) if resolved.is_relative_to(ROOT) else str(path)
+
+
+def gen_command(path: Path, args: argparse.Namespace, svd: Path) -> int:
+    """`gen`: derive the description <path> and write (or --check) its files."""
+    system = yaml_reader.read(path)
+    xml = args.xml or derive.xml_of(system, path)
+    config = xml_reader.read(xml, svd, name=shown(xml))
+    d = derive.derive(system, config, svd, where=f"{path} with {config.source}", pmp_entries=args.pmp_entries)
+    name = path.resolve().parent.name
+    stamps = stamps_.Stamps(name, shown(path), stamps_.file_sha256(path), shown(xml), config.sha256,
+                            args.generator_version or stamps_.generator_version(ROOT))
+    files = emit.outputs(d, config, xml_reader.svd_blocks(svd), stamps)
+    out = args.out or ROOT / "build" / "gen" / name
+    status = errors.OK
+    for rel, text in files.items():
+        if args.check:
+            status = max(status, cli.check_output(text, out / rel, tool=TOOL,
+                                                  command=f"python3 config/gen/mpfs_gen gen {path}"))
+        else:
+            cli.write_output(text, out / rel)
+    if status == errors.OK:
+        print(f"{path}: {'current' if args.check else 'written to ' + shown(out)} ({len(files)} files)")
+    for w in d.warnings:
+        print(f"{path}: {w}", file=sys.stderr)
+    return status
+
+
 def pmp_command(path: Path, svd: Path, out: Path | None, check: bool) -> int:
     """`pmp`: print the entries of the XML <path>, or write (or --check) the Ada table <out>."""
     if check and out is None:
@@ -290,12 +340,15 @@ def main(argv: list[str]) -> int:
     if args.command == "standalone-args":
         print(" ".join(presets.standalone_args(yaml_reader.read(args.file))))
         return errors.OK
-    if args.command in ("xml", "derive", "pmp"):
+    if args.command in ("xml", "derive", "pmp", "gen"):
         svd = args.svd if args.svd else svdread.ensure(ROOT)
     if args.command == "pmp":
         return pmp_command(args.file, svd, args.ada, args.check)
     if args.command == "derive" and args.check_json and len(args.files) != 1:
         print("mpfs_gen: derive --check-json takes one FILE", file=sys.stderr)
+        return errors.INPUT_ERROR
+    if args.command == "gen" and args.out and len(args.files) != 1:
+        print("mpfs_gen: gen --out takes one FILE", file=sys.stderr)
         return errors.INPUT_ERROR
     status = errors.OK
     for path in args.files:
@@ -303,6 +356,8 @@ def main(argv: list[str]) -> int:
             if args.command == "check":
                 yaml_reader.read(path)
                 print(f"{path}: ok")
+            elif args.command == "gen":
+                status = max(status, gen_command(path, args, svd))
             elif args.command == "derive":
                 if args.check_json:
                     result = check_json(path, args.xml, svd, args.pmp_entries, args.check_json)
