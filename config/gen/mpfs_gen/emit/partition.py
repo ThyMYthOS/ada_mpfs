@@ -156,11 +156,7 @@ def symbols(part: PartitionData) -> list[tuple[str, str]]:
 
 def hexa(value: int) -> str:
     """An Ada based literal, upper case, with digit groups of four."""
-    digits = f"{value:X}"
-    if len(digits) > 4:
-        digits = digits.zfill((len(digits) + 3) // 4 * 4)
-        digits = "_".join(digits[i:i + 4] for i in range(0, len(digits), 4))
-    return f"16#{digits}#"
+    return ada.based_literal(value)
 
 
 def render_defsyms(part: PartitionData, script: str) -> str:
