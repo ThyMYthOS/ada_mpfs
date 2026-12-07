@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Manuel Stahl <thymythos@googlemail.com>
 # SPDX-License-Identifier: Apache-2.0
-"""tools/gen_ada/svdread.py: peripherals, groups, readActions, interrupts and the layout of registers of small SVDs;
-ensure."""
+"""tools/gen_ada/svdread.py: peripherals, groups, readActions, interrupts, the layout of registers and the bits that
+read back of small SVDs; ensure."""
 import sys
 import tempfile
 from pathlib import Path
@@ -112,6 +112,46 @@ def _():
     assert regs[("PHY2", "MODE")] == mode
     assert regs[("NARROW", "R")] == svdread.Register(16, {})
     assert sorted(regs) == [("NARROW", "R"), ("PHY", "MODE"), ("PHY", "WIDE"), ("PHY2", "MODE"), ("PHY2", "WIDE")]
+
+
+ACCESS = """<?xml version="1.0"?>
+<device><size>32</size><peripherals>
+  <peripheral><name>CTRL</name><access>read-write</access>
+    <registers>
+      <register><name>MIXED</name><fields>
+        <field><name>RW</name><bitOffset>0</bitOffset><bitWidth>4</bitWidth></field>
+        <field><name>RO</name><bitOffset>4</bitOffset><bitWidth>4</bitWidth><access>read-only</access></field>
+        <field><name>WO</name><bitOffset>8</bitOffset><bitWidth>4</bitWidth><access>write-only</access></field>
+        <field><name>CLR</name><bitOffset>12</bitOffset><bitWidth>1</bitWidth><readAction>clear</readAction></field>
+        <field><name>W1C</name><bitOffset>13</bitOffset><bitWidth>1</bitWidth>
+          <modifiedWriteValues>oneToClear</modifiedWriteValues></field>
+        <field><name>TOP</name><bitOffset>16</bitOffset><bitWidth>16</bitWidth></field>
+      </fields></register>
+      <register><name>STATUS</name><access>read-only</access><fields>
+        <field><name>A</name><bitOffset>0</bitOffset><bitWidth>8</bitWidth></field>
+        <field><name>B</name><bitOffset>8</bitOffset><bitWidth>8</bitWidth><access>read-write</access></field>
+      </fields></register>
+      <register><name>WHOLE</name><size>16</size></register>
+      <register><name>FIFO</name><readAction>modify</readAction></register>
+    </registers></peripheral>
+  <peripheral derivedFrom="CTRL"><name>CTRL2</name></peripheral>
+  <peripheral><name>RO</name><access>read-only</access>
+    <registers><register><name>ID</name></register></registers></peripheral>
+</peripherals></device>
+"""
+
+
+@case("stable_bits: the bits of read-write fields without readAction and modifiedWriteValues; the access of the "
+      "field, else of the register, else of the peripheral; a register without fields as a whole")
+def _():
+    with tempfile.TemporaryDirectory() as t:
+        bits = svdread.stable_bits(svd_root(t, ACCESS))
+    assert bits[("CTRL", "MIXED")] == 0xFFFF_000F, hex(bits[("CTRL", "MIXED")])
+    assert bits[("CTRL", "STATUS")] == 0xFF00
+    assert bits[("CTRL", "WHOLE")] == 0xFFFF
+    assert bits[("CTRL", "FIFO")] == 0
+    assert bits[("CTRL2", "MIXED")] == 0xFFFF_000F
+    assert bits[("RO", "ID")] == 0
 
 
 BLOCKS = """<?xml version="1.0"?>

@@ -9,6 +9,7 @@
   registers(root)    the registers of each peripheral with their size and the layout of their fields
   blocks(root)       where each peripheral lies: its base, the bytes its registers span, their offsets
                      and the step of each register array
+  stable_bits(root)  the bits of each register that read back what was written to them
 
 What a generator makes of them (which group sizes are valid, which interrupt numbers are allowed) is its
 own rule; this module only reads.
@@ -211,4 +212,50 @@ def blocks(root: ET.Element) -> dict[str, Block]:
             size = regs[(name, reg_name)].size if (name, reg_name) in regs else 32
             span = max(span, offset + (count - 1) * step + size // 8)
         result[name] = Block(base, span, offsets, steps)
+    return result
+
+
+def stable_bits(root: ET.Element) -> dict[tuple[str, str], int]:
+    """The bits of each register by (peripheral, register) that read back what was last written to them: those
+    of the fields whose access is read-write (the <access> of the field, else of the register, else of the
+    peripheral, else of the device, else read-write) and that have no <readAction> and no <modifiedWriteValues>.
+    A register without fields counts as one field of its size. A derived peripheral has the registers of its base
+    when it has none of its own; registers are taken by their names as written (a <dim> array keeps its %s
+    name)."""
+    elements = {p.findtext("name") or "": p for p in root.iter("peripheral")}
+    regs = registers(root)
+
+    def own(name: str, seen: tuple[str, ...] = ()) -> ET.Element:
+        elt = elements[name]
+        base = elt.get("derivedFrom")
+        if elt.find("registers") is None and base in elements and base not in seen:
+            return own(base, seen + (name,))
+        return elt
+
+    def stable(element: ET.Element, inherited: str) -> bool:
+        access = (element.findtext("access") or inherited).strip()
+        return (access == "read-write" and element.find("readAction") is None
+                and element.find("modifiedWriteValues") is None)
+
+    device = (root.findtext("access") or "read-write").strip()
+    result: dict[tuple[str, str], int] = {}
+    for name, elt in elements.items():
+        source = own(name)
+        peripheral = (source.findtext("access") or device).strip()
+        for reg in source.iter("register"):
+            reg_name = (reg.findtext("name") or "").strip()
+            access = (reg.findtext("access") or peripheral).strip()
+            size = regs[(name, reg_name)].size
+            fields = [f for f in reg.iter("field") if _bits(f) is not None]
+            if not fields:
+                result[(name, reg_name)] = (1 << size) - 1 if stable(reg, peripheral) else 0
+                continue
+            mask = 0
+            reg_reads = reg.find("readAction") is not None or reg.find("modifiedWriteValues") is not None
+            for field in fields:
+                bits = _bits(field)
+                assert bits is not None
+                if not reg_reads and stable(field, access):
+                    mask |= ((1 << bits.width) - 1) << bits.offset
+            result[(name, reg_name)] = mask & ((1 << size) - 1)
     return result
