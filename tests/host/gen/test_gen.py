@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Manuel Stahl <thymythos@googlemail.com>
 # SPDX-License-Identifier: Apache-2.0
 #
-# @verifies GEN-020, GEN-021
+# @verifies GEN-020, GEN-021, GEN-022, GEN-023, RTS-019
 """`mpfs_gen gen`: the files of the four reference systems (config/README.md, "Emitted files").
 
 Each system is generated through the command line, as a build does, with a fixed version stamp, into a
@@ -21,11 +21,16 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
 sys.path[:0] = [str(HERE.parent / "gen_ada"), str(ROOT / "config" / "gen"), str(ROOT / "tools")]
 
-from gen_ada import svdread
+from gen_ada import pacread, svdread
 from harness import case, finish
-from mpfs_gen import derive, system_json, xml_reader, yaml_reader
+from mpfs_gen import derive, presets, system_json, xml_reader, yaml_reader
+
+sys.path.insert(0, str(ROOT / "hw"))
+import mss_init  # noqa: E402
 
 SVD = svdread.ensure(ROOT)
+PAC_DIR = pacread.generated(ROOT)
+PAC = pacread.read(PAC_DIR)
 BLOCKS = xml_reader.svd_blocks(SVD)
 SYSTEMS = ROOT / "systems"
 REFERENCE = ("amp_a", "amp_b", "amp_c", "amp_d")
@@ -53,6 +58,8 @@ def derived(name):
     return system, config, derive.derive(system, config, SVD, strict=False)
 
 
+CONFIG_FILES = {name: {f"mpfs_config-{child}.ads" for child in ("clocks", "pll", "io", "l2", "apb", "sgmii_off",
+                                                                 "general")} for name in REFERENCE}
 OUT = {}
 for _name in REFERENCE:
     _run = gen(_name, TMP / _name)
@@ -90,8 +97,9 @@ def defsyms(path):
 def _():
     for name in REFERENCE:
         system, _, _ = derived(name)
-        expected = {"system.json"} | {f"{p.name}/{f}" for p in system.partitions
-                                       for f in ("mpfs_partition.ads", "mpfs_partition.defsyms", "partition.ld")}
+        expected = {"system.json", "hw/hw_init.json", "mpfs_config.ads"} | CONFIG_FILES[name] | {
+            f"{p.name}/{f}" for p in system.partitions
+            for f in ("mpfs_partition.ads", "mpfs_partition.defsyms", "partition.ld")}
         first = files(OUT[name])
         assert set(first) == expected, (name, sorted(first))
         again = gen(name, TMP / f"{name}-again")
@@ -176,7 +184,7 @@ def _():
       "-gnatwa -gnatwe -gnaty)")
 def _():
     for name in REFERENCE:
-        for part in sorted(p for p in OUT[name].iterdir() if p.is_dir()):
+        for part in sorted(p.parent for p in OUT[name].glob("*/mpfs_partition.ads")):
             for variant in ("light-e51-cpus1-m", "light-u54-cpus1-m"):
                 work = Path(tempfile.mkdtemp(dir=TMP))
                 shutil.copy(part / "mpfs_partition.ads", work)
@@ -184,6 +192,171 @@ def _():
                                       "-gnaty", f"--RTS={RTS / variant}", "mpfs_partition.ads"],
                                      cwd=work, capture_output=True, text=True, check=False)
                 assert run.returncode == 0, (name, part.name, variant, run.stderr)
+
+
+def compile_units(directory, units, variant, *extra):
+    """Compile <units> of <directory> against the runtime <variant> and the register package; the failures."""
+    work = Path(tempfile.mkdtemp(dir=TMP))
+    for path in directory.glob("*.ads"):
+        shutil.copy(path, work)
+    failed = []
+    for unit in units:
+        run = subprocess.run(["riscv64-elf-gcc", "-c", "-gnat2022", "-gnatwa", "-gnatwe", "-gnaty", *extra,
+                              f"--RTS={RTS / variant}", f"-I{ROOT / 'libs' / 'mpfs_pac' / 'src'}", f"-I{PAC_DIR}",
+                              unit], cwd=work, capture_output=True, text=True, check=False)
+        if run.returncode != 0:
+            failed.append((unit, run.stderr))
+    return failed
+
+
+@case("MPFS_Config and its children compile with the light runtime of the E51 and of the U54 (-gnatc and a full "
+      "compile, -gnatwa -gnatwe -gnaty); a unit with No_Elaboration_Code needs none")
+def _():
+    for name in REFERENCE:
+        units = ["mpfs_config.ads", *sorted(CONFIG_FILES[name])]
+        for variant in ("light-e51-cpus1-m", "light-u54-cpus1-m"):
+            assert not compile_units(OUT[name], units, variant, "-gnatc"), (name, variant)
+            assert not compile_units(OUT[name], units, variant), (name, variant)
+        restricted = [u for u in units if "pragma Restrictions (No_Elaboration_Code);" in (OUT[name] / u).read_text()]
+        assert "mpfs_config-pll.ads" in restricted and "mpfs_config-io.ads" in restricted, restricted
+
+
+ASSOCIATION = re.compile(r"(\w+) =>\s*((?:[\w.]+'\(As_Array => False, Val => )?(16#[0-9A-F_]+#|True|False)\)?)")
+
+
+def aggregates(ads):
+    """The constants of a child of MPFS_Config with the comment above each: (comment, type, {component: value}) or
+    (comment, type, value)."""
+    out = []
+    for m in re.finditer(r"((?:^   --  [^\n]*\n)+)   \w+ :\s+constant ([\w.]+) :=\n(.*?);\n", ads, re.MULTILINE | re.DOTALL):
+        comment = " ".join(line.strip()[3:].strip() for line in m.group(1).splitlines())
+        body = m.group(3)
+        if "=>" not in body or "As_Array => False,\n" in body:
+            literal = re.search(r"16#([0-9A-F_]+)#", body).group(1)
+            out.append((comment, m.group(2), int(literal.replace("_", ""), 16)))
+            continue
+        comps = {}
+        for a in ASSOCIATION.finditer(body):
+            text = a.group(3)
+            comps[a.group(1)] = {"True": 1, "False": 0}.get(text) if text in ("True", "False") else \
+                int(text[3:-1].replace("_", ""), 16)
+        out.append((comment, m.group(2), comps))
+    return out
+
+
+@case("the aggregates of MPFS_Config hold the value of the XML in the bits of its RW fields, and every component "
+      "that the XML does not give its default")
+def _():
+    for name in REFERENCE:
+        _, config, _ = derived(name)
+        checked = 0
+        for child in sorted(CONFIG_FILES[name]):
+            for comment, _, value in aggregates((OUT[name] / child).read_text()):
+                m = re.match(r"(mss_\w+/\w+/\w+) of the XML: (\w+)\.(\w+) at", comment)
+                if not m:
+                    continue
+                section, _, reg_name = m.group(1).rpartition("/")
+                xml = config.register(section, reg_name)
+                reg = PAC.register(m.group(2), m.group(3))
+                mask = sum(((1 << f.bits.width) - 1) << f.bits.offset for f in xml.fields if f.value is not None)
+                if reg.kind == pacread.RECORD:
+                    word = 0
+                    for comp in reg.components:
+                        assert comp.name in value, (name, child, reg.name, comp.name)
+                        word |= value[comp.name] << comp.offset
+                        if not comp.mask & mask and comp.default in ("True", "False"):
+                            assert value[comp.name] == (comp.default == "True"), (reg.name, comp.name)
+                else:
+                    word = value
+                assert word & mask == xml.value & mask, (name, child, reg.name, hex(word), hex(xml.value))
+                checked += 1
+        assert checked > 50, (name, checked)
+
+
+@case("hw/hw_init.json of a system with the Icicle Kit's reference XML has the values that hw/mss_init.py reads "
+      "from that XML (SGMII_MODE with bit 22 cleared, as mss_sgmii.c writes it), each at the address the sequence "
+      "writes it to, and System_Hash")
+def _():
+    system, config, _ = derived("amp_a")
+    assert config.source.endswith("config/boards/icicle/ICICLE_MSS_mss_cfg.xml"), config.source
+    data = json.loads((OUT["amp_a"] / "hw" / "hw_init.json").read_text())
+    assert data["system_hash"] == hashlib.sha256((OUT["amp_a"] / "system.json").read_bytes()).hexdigest()
+    assert data["xml"]["sha256"] == config.sha256
+    entries = {e["name"]: e for e in data["registers"]}
+    assert [e["name"] for e in data["registers"]] == sorted(entries)
+    xml = mss_init.load(ROOT / "config" / "boards" / "icicle" / "ICICLE_MSS_mss_cfg.xml", SVD)
+    for reg_name, value in xml.registers.items():
+        expected = value & ~(1 << 22) if reg_name == "mss_sgmii/tip/SGMII_MODE" else value
+        assert entries[reg_name]["value"] == expected, (reg_name, entries[reg_name]["value"], expected)
+    assert entries["mss_sgmii/tip/SGMII_MODE"]["value"] != xml.registers["mss_sgmii/tip/SGMII_MODE"]
+    writes = [s for s in mss_init.full(xml) + mss_init.refclk(xml) if isinstance(s, mss_init.Write) and s.xml]
+    assert len({s.xml for s in writes}) == len(xml.registers), "every value of the XML is written"
+    for step in writes:
+        assert entries[step.xml]["address"] == step.address, (step.xml, hex(entries[step.xml]["address"]))
+    assert set(data["defects"]) == set(xml.defects), data["defects"]
+
+
+@case("./x hw initialize --dry-run prints the same steps with --xml of the reference XML and with --values of the "
+      "generated file, for the full sequence, --minimal and --skip-io")
+def _():
+    xml = ROOT / "config" / "boards" / "icicle" / "ICICLE_MSS_mss_cfg.xml"
+    values = OUT["amp_a"] / "hw" / "hw_init.json"
+    env = {k: v for k, v in os.environ.items() if k != "LAB_CONF"}
+    lab = ROOT / "hw" / "lab.conf.example"
+    for extra in ([], ["--minimal"], ["--skip-io"]):
+        runs = [subprocess.run([sys.executable, str(ROOT / "hw" / "initialize.py"), "--dry-run", "--lab", str(lab),
+                                "--svd", str(SVD), *source, *extra], capture_output=True, text=True, env=env,
+                               check=False) for source in (["--xml", str(xml)], ["--values", str(values)])]
+        assert [r.returncode for r in runs] == [0, 0], runs
+        steps = [[line for line in r.stdout.splitlines() if not line.startswith("#")] for r in runs]
+        assert steps[0] == steps[1] and len(steps[0]) > 5, (extra, steps)
+        assert f"# values of {values}" in runs[1].stdout, runs[1].stdout
+
+
+WINDOW_NAMES = ("ENVM_Origin", "ENVM_Length", "LIM_Origin", "LIM_Length", "Scratchpad_Origin", "Scratchpad_Length",
+                "DTIM_Origin", "DTIM_Length", *(f"ITIM_Origin_{h}" for h in range(5)),
+                *(f"ITIM_Length_{h}" for h in range(5)))
+USED = {"lim": ("LIM",), "scratchpad": ("Scratchpad",), "envm": ("ENVM", "LIM")}
+
+
+@case("MPFS_Partition of the standalone path and of the system path carry the same windows for the same image: the "
+      "windows of the memories the image uses, the ITIM and the DTIM; a memory it does not use is at its base in "
+      "both (whole in the standalone path, of length 0 in the system path)")
+def _():
+    for hart, cpus in (("e51", 1), ("u54", 1), ("u54", 3)):
+        for code, data, memory in (("lim", "lim", "lim"), ("scratchpad", "scratchpad", "scratchpad"),
+                                   ("envm", "lim", "envm")):
+            for itim in ((None, 8192) if hart == "u54" else (None,)):
+                text = presets.preset_text(hart, cpus, "light", "m").replace(
+                    "code: { region: lim }", f"code: {{ region: {code} }}").replace(
+                    "data: { region: lim }", f"data: {{ region: {data} }}")
+                if itim:
+                    text += f"      fast_text: {{ region: itim, size: {itim} }}\n"
+                case_dir = TMP / f"standalone-{hart}-{cpus}-{memory}-{itim}"
+                case_dir.mkdir()
+                (case_dir / "system.yaml").write_text(text)
+                run = subprocess.run([*GEN, "--out", str(case_dir / "gen"), str(case_dir / "system.yaml")],
+                                     capture_output=True, text=True, check=False)
+                assert run.returncode == 0, (case_dir.name, run.stderr)
+                system = yaml_reader.read(case_dir / "system.yaml")
+                ways = derive.derive(system, xml_reader.read(derive.xml_of(system, case_dir / "system.yaml"), SVD),
+                                     SVD).l2.ways
+                args = presets.standalone_args(system) + ["--cache-ways", str(ways.cache), "--lim-ways",
+                                                          str(ways.lim), "--scratchpad-ways", str(ways.scratchpad)]
+                run = subprocess.run([sys.executable, "-I", str(ROOT / "config" / "gen" / "standalone.py"), *args,
+                                      "--output", str(case_dir / "sa" / "mpfs_partition.ads")],
+                                     capture_output=True, text=True, check=False)
+                assert run.returncode == 0, (case_dir.name, run.stderr)
+                ours = (case_dir / "gen" / "standalone" / "mpfs_partition.ads").read_text()
+                theirs = (case_dir / "sa" / "mpfs_partition.ads").read_text()
+                used = USED[memory]
+                for window in WINDOW_NAMES:
+                    a, b = constant(ours, window), constant(theirs, window)
+                    if window.endswith("_Length") and window.split("_")[0] in ("ENVM", "LIM", "Scratchpad") \
+                            and window.split("_")[0] not in used:
+                        assert a == "16#0#", (case_dir.name, window, a)
+                        continue
+                    assert a == b, (case_dir.name, window, a, b)
 
 
 START = ".section .text.start\n.globl _start\n_start: j _start\n.data\n.word 1\n"

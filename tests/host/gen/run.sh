@@ -18,7 +18,7 @@
 # tools/pmp_check and the light runtimes of the E51 and the U54 if they are missing. Exits non-zero on any
 # failure.
 #
-# @verifies GEN-020, GEN-021
+# @verifies GEN-020, GEN-021, GEN-022, GEN-023
 
 set -u
 export LC_ALL=C

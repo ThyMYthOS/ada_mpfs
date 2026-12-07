@@ -262,3 +262,27 @@ requirements:
       hold the version. The same inputs and version give the same bytes in every file.
     tsf: false
     source: config/README.md
+  - id: GEN-022
+    text: >-
+      `mpfs_gen gen` writes MPFS_Config and its children Clocks, PLL, IO, L2, APB, SGMII_Off and General
+      (Preelaborate): each register of the MSS Configurator XML that has a register in the generated register
+      package, WAY_ENABLE of the derived L2, the way masks and RAM_SHUTDOWN_CR as a constant of the type of the
+      package, whose aggregate sets the components of the RW fields of the XML to their value and names every
+      other component with the default of the package; the generator reads the package with one reader of the
+      shared library and refuses a package without the recorded hash. Every unit compiles with the runtimes of
+      the E51 and the U54, and a child that holds no register GNAT builds at elaboration time carries
+      No_Elaboration_Code.
+    tsf: false
+    source: config/README.md
+  - id: GEN-023
+    text: >-
+      `mpfs_gen gen` writes hw/hw_init.json with the value, the address and the register of each register of
+      MPFS_Config that comes from the XML, as the boot software writes it (SGMII_MODE with bit 22 cleared, as
+      mss_sgmii.c does), with the SHA-256 of the XML and System_Hash. `./x hw initialize --system SYS` and
+      `--values FILE` run the sequence of hw/mss_init.py with these values: for the Icicle Kit's reference XML
+      they are the values hw/mss_init.py reads from it and `--dry-run` prints the same steps as with `--xml`. A
+      file that is missing, lacks a value of the sequence or was generated from an XML that has changed since is
+      refused with exit status 2; without --system, --values, --xml and MSS_XML the command stops with exit
+      status 2, also with --dry-run.
+    tsf: false
+    source: config/README.md

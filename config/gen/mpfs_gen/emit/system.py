@@ -4,7 +4,8 @@
 # @req GEN-020
 """The files that a derived system is written to, below build/gen/<system>/.
 
-  outputs(d, config, svd, stamps)   every output file of the derived system <d>: its path below the output
+  outputs(d, config, svd, pac, stamps)
+                                    every output file of the derived system <d>: its path below the output
                                     directory and its text
 
 System_Hash is the SHA-256 of the canonical system.json; the other stamps are emit/stamps.py.
@@ -14,11 +15,13 @@ numbers with `_` groups, no time stamp, LF line ends). A dev image gets no PMP v
 """
 import hashlib
 
-from gen_ada import svdread
+from gen_ada import pacread, svdread
 
 from ..derive import Derived
 from ..model import MssConfiguration
 from . import ada, ld
+from . import config as config_
+from . import hw_init
 from . import json as json_
 from .partition import DEFSYMS_NAME, PACKAGE_NAME
 from .stamps import Stamps
@@ -28,14 +31,17 @@ SYSTEM_JSON = "system.json"
 PLACEMENT_NAME = "partition.ld"
 
 
-def outputs(d: Derived, config: MssConfiguration, blocks: dict[str, svdread.Block],
+def outputs(d: Derived, config: MssConfiguration, blocks: dict[str, svdread.Block], pac: pacread.Pac,
             stamps: Stamps) -> dict[str, str]:
-    """The output files of <d> (from the XML <config>; <blocks> the blocks of the SVD) by their path below the
-    output directory, in a fixed order."""
+    """The output files of <d> (from the XML <config>; <blocks> the blocks of the SVD, <pac> the register package)
+    by their path below the output directory, in a fixed order."""
     system = json_.content(d, config, blocks, stamps)
     text = json_.text(system)
     system_hash = hashlib.sha256(text.encode()).hexdigest()
     out = {SYSTEM_JSON: text}
+    regs = config_.registers(d, config, pac)
+    out.update(config_.packages(regs, stamps, system_hash))
+    out[hw_init.HW_INIT_JSON] = json_.text(hw_init.content(regs, config, stamps, system_hash))
     for sp, dp in zip(d.system.partitions, d.partitions):
         data = ada.partition_data(d, sp, dp)
         out[f"{sp.name}/{PACKAGE_NAME}"] = ada.partition_package(d, sp, dp, data, stamps, system_hash)

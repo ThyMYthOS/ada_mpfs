@@ -1,5 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Manuel Stahl <thymythos@googlemail.com>
 # SPDX-License-Identifier: Apache-2.0
+#
+# @verifies GEN-022
 """tools/gen_ada/pacread.py: the registers of a small package in the shapes of svd2ada, their aggregates, a shape it
 does not know, the check of the recorded hash; ada.based_literal."""
 import sys

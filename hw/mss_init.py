@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Manuel Stahl <thymythos@googlemail.com>
 # SPDX-License-Identifier: Apache-2.0
-# @req HW-002
+# @req HW-002, GEN-023
 """What the first-stage boot software does to the MSS of the PolarFire SoC before the clock switch.
 
 Boot mode 0 leaves the MSS as the reset left it: the RTC reference clock is not set up, so CLINT.MTIME does not
@@ -12,7 +12,9 @@ The sequence is kept here: the order of the steps, the read-modify-writes, polls
 revision, and the values that no MSS Configurator XML has (the SCB access timer, DFIAPB_CR, the MSSIO handshake, the
 dynamic enables, the soft resets and releases, the poll masks). Every value that the XML has comes from the XML of
 the board (Values, which load() reads with the reader of config/gen/mpfs_gen): the RTC period, the IO mux and bank
-set-up, the SGMII channel registers, and the MSS PLL and its multiplexers. There is no default XML.
+set-up, the SGMII channel registers, and the MSS PLL and its multiplexers. There is no default XML. The same values
+come from the configuration generator as hw/hw_init.json of a system (load_values(); config/gen/mpfs_gen/emit/
+hw_init.py), which has SGMII_MODE already with the bit that mss_sgmii.c clears (clearing it again changes nothing).
 
 Two sequences:
 
@@ -104,12 +106,14 @@ class Values:
 
     <registers> maps section/name (each of XML_REGISTERS) to the value that the reader gives the register; <source>
     is the file as the messages name it, <sha256> the SHA-256 of its bytes, <design> one line on its design, <defects>
-    the known defects of the configurator in these registers (section/name: what the reader says about it)."""
+    the known defects of the configurator in these registers (section/name: what the reader says about it), <origin>
+    the file of the generator the values were taken from (empty: read from the XML)."""
     source: str
     sha256: str
     design: str
     registers: Mapping[str, int]
     defects: Mapping[str, str] = field(default_factory=dict)
+    origin: str = ""
 
     def __getitem__(self, register: str) -> int:
         return self.registers[register]
@@ -162,11 +166,37 @@ def load(xml: Path, svd: Path | None = None) -> Values:
         raise XmlError(str(err)) from err
 
 
+def load_values(path: Path) -> Values:
+    """The Values in hw/hw_init.json of a system, which the configuration generator writes from the MSS
+    Configurator XML (python3 config/gen/mpfs_gen gen). XmlError if the file cannot be read, lacks a register of
+    XML_REGISTERS, or the XML it names (below the repository root) no longer has the SHA-256 it was generated from."""
+    import hashlib
+    import json
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        registers = {entry["name"]: int(entry["value"]) for entry in data["registers"]}
+        xml, sha256 = data["xml"]["file"], data["xml"]["sha256"]
+        design, defects = data["design"], dict(data["defects"])
+        origin = f"{shown(path)} (system {data['system']}, System_Hash {data['system_hash']})"
+    except (OSError, ValueError, KeyError, TypeError) as err:
+        raise XmlError(f"{shown(path)}: not the register values of the generator ({err})") from err
+    missing = [name for name in XML_REGISTERS if name not in registers]
+    if missing:
+        raise XmlError(f"{shown(path)}: no value for {', '.join(missing)}")
+    source = ROOT / xml
+    if source.is_file() and hashlib.sha256(source.read_bytes()).hexdigest() != sha256:
+        raise XmlError(f"{shown(path)}: {xml} has changed since the values were generated; run "
+                       f"python3 config/gen/mpfs_gen gen on the system description")
+    return Values(xml, sha256, design, {name: registers[name] for name in XML_REGISTERS},
+                  {name: text for name, text in defects.items() if name in XML_REGISTERS}, origin)
+
+
 def header(values: Values, steps: Iterable[Step] = ()) -> list[str]:
     """The lines that name the XML the values come from, for a dry run and the log, and a note on each known defect
     of the configurator in a register that <steps> write."""
     written = {step.xml for step in steps if isinstance(step, Write)}
     return ([f"# MSS Configurator XML {values.source} sha256 {values.sha256}", f"# {values.design}"]
+            + ([f"# values of {values.origin}"] if values.origin else [])
             + [f"# note: {path}: known defect of the configurator: {text}"
                for path, text in values.defects.items() if path in written])
 

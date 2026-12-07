@@ -13,7 +13,7 @@
 # config/boards, read against the merged SVD (tools/svd.py ensure; svdtools if it is
 # missing or stale); mss_init_test.py pins the values that hw/mss_init.py wrote before
 # it read the XML. Exits non-zero on any failure.
-# @verifies BLD-001, HW-002
+# @verifies BLD-001, HW-002, GEN-023
 
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -1207,11 +1207,30 @@ new="$(init --dry-run --lab "$LI" --xml "$ROOT/config/boards/icicle/ICICLE_MSS_m
 case "$new" in *"config/boards/icicle/ICICLE_MSS_mss_cfg.xml sha256"*"mww 0x20002200 0x00000FD5"*"mww 0x20002210 0x88664444"*) pass "initialize: --xml comes before MSS_XML" ;; *) fail "initialize: --xml comes before MSS_XML" ;; esac
 [ "$(diff <(printf '%s\n' "$full" | grep '^mww') <(printf '%s\n' "$new" | grep '^mww') | grep -c '^[<>]')" = 4 ] \
   && pass "initialize: the two Icicle Kit XMLs differ in two writes (IOMUX0, IOMUX4)" || fail "initialize: the two Icicle Kit XMLs differ in two writes (IOMUX0, IOMUX4)"
-# the XML is required: neither --xml nor MSS_XML is exit status 2 with a message that names both, also with --dry-run
-expect_rc  "initialize: no XML is exit status 2" 2 init --minimal --lab "$LN"
-expect_rc  "initialize: no XML is exit status 2 with --dry-run too" 2 init --dry-run --lab "$LN"
-expect_out "initialize: no XML: the message names --xml and MSS_XML" \
-  "initialize: no MSS Configurator XML: give --xml FILE or set MSS_XML in hw/lab.conf" init --dry-run --lab "$LN"
+# values are required, there is no default board: none of --system, --values, --xml and MSS_XML is exit status 2 with a
+# message that names all four, also with --dry-run
+expect_rc  "initialize: no values is exit status 2" 2 init --minimal --lab "$LN"
+expect_rc  "initialize: no values is exit status 2 with --dry-run too" 2 init --dry-run --lab "$LN"
+expect_out "initialize: no values: the message names --system, --values, --xml and MSS_XML" \
+  "initialize: no register values: give --system SYS, --values FILE or --xml FILE, or set MSS_XML in hw/lab.conf" init --dry-run --lab "$LN"
+# --values: a file of the format of the generator (hw/hw_init.json), here written from the values that mss_init.py reads
+# from the XML, gives the same steps as --xml; the file of the generator itself is tested in tests/host/gen
+"$PY" -I "$ROOT/tests/host/hw/values_json.py" "$ES_XML" "$tmp/values.json"
+steps () { grep -v '^#'; }
+[ "$(init --dry-run --lab "$LN" --values "$tmp/values.json" | steps)" = "$(printf '%s\n' "$full" | steps)" ] \
+  && pass "initialize: --values prints the same steps as the XML the values come from" \
+  || fail "initialize: --values prints the same steps as the XML the values come from"
+case "$(init --dry-run --lab "$LN" --values "$tmp/values.json")" in "# MSS Configurator XML config/boards/icicle_es/ICICLE_MSS_mss_cfg.xml sha256 $sha"*"# values of $tmp/values.json (system test, System_Hash 000"*) pass "initialize: --values names the XML, its SHA-256 and the file of the values" ;; *) fail "initialize: --values names the XML, its SHA-256 and the file of the values" ;; esac
+expect_rc  "initialize: --values and --xml together are exit status 2" 2 init --dry-run --lab "$LN" --values "$tmp/values.json" --xml "$ES_XML"
+sed 's/"sha256": "[0-9a-f]*"/"sha256": "0000000000000000000000000000000000000000000000000000000000000000"/' "$tmp/values.json" > "$tmp/values-stale.json"
+expect_rc  "initialize: values of an XML that has changed since are exit status 2" 2 init --dry-run --lab "$LN" --values "$tmp/values-stale.json"
+expect_out "initialize: values of an XML that has changed since: the message says so" "has changed since the values were generated" init --dry-run --lab "$LN" --values "$tmp/values-stale.json"
+sed 's|mss_clocks/mss_sys/RTC_CLOCK_CR|mss_clocks/mss_sys/RTC_CLOCK_XX|' "$tmp/values.json" > "$tmp/values-short.json"
+expect_out "initialize: values without a register the sequence needs: the message names it" "no value for mss_clocks/mss_sys/RTC_CLOCK_CR" init --dry-run --lab "$LN" --values "$tmp/values-short.json"
+expect_rc  "initialize: --values of a file that does not exist is exit status 2" 2 init --dry-run --lab "$LN" --values "$tmp/none.json"
+expect_out "initialize: --system without generated values names the command of the generator" \
+  "run python3 config/gen/mpfs_gen gen systems/no_such_system/system.yaml" init --dry-run --lab "$LN" --system no_such_system
+expect_rc  "initialize: --system with a path is exit status 2" 2 init --dry-run --lab "$LN" --system ../amp_a
 : > "$tmp/init.log"
 grep -v '^MSS_XML=' "$LI" > "$tmp/lab-init-noxml.conf"
 init --lab "$tmp/lab-init-noxml.conf" >/dev/null 2>&1

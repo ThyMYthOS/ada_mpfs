@@ -69,7 +69,7 @@ _mpfs_x () {
               COMPREPLY=($(compgen -W "--scan --device --programmer --action --tck --workdir --yes --dry-run --lab" -- "$cur"))
               [ -z "$cur" ] || COMPREPLY+=($(compgen -f -- "$cur"))
             elif [ "$sub" = openocd ]; then COMPREPLY=($(compgen -W "--lab" -- "$cur"))
-            elif [ "$sub" = initialize ]; then COMPREPLY=($(compgen -W "--xml --svd --minimal --skip-io --dry-run --target --lab" -- "$cur"))
+            elif [ "$sub" = initialize ]; then COMPREPLY=($(compgen -W "--system --values --xml --svd --minimal --skip-io --dry-run --target --lab" -- "$cur"))
             elif [ "$sub" = run ]; then
               COMPREPLY=($(compgen -W "--hart --secs --expect --expect-port --uart-clocks --uart-standin --view --color --lab" -- "$cur"))
             elif [ "$sub" = monitor ]; then COMPREPLY=($(compgen -W "--secs --port --expect --view --color --lab" -- "$cur")); fi ;;

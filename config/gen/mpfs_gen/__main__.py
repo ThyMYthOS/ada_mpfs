@@ -57,7 +57,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p not in (str(HERE), "")]
 sys.path[:0] = [str(HERE.parent), str(HERE.parents[2] / "tools")]
 
-from gen_ada import cli, errors, svdread
+from gen_ada import cli, errors, pacread, svdread
 
 from mpfs_gen import (
     ROOT,
@@ -112,6 +112,8 @@ def parser() -> argparse.ArgumentParser:
     gen.add_argument("--pmp-entries", type=int, choices=(target.QEMU_PMP_ENTRIES, target.PMP_ENTRIES),
                      default=target.PMP_ENTRIES, help="the PMP entries per hart of the target (8: QEMU)")
     gen.add_argument("--generator-version", help="the version stamp (default: git describe of the repository)")
+    gen.add_argument("--pac", type=Path, help="the generated register package (default: libs/mpfs_pac/src/generated, "
+                                              "which must have the recorded hash: ./x pac ensure)")
     gen.add_argument("files", nargs="+", type=Path)
     pm = sub.add_parser("pmp", help="the PMP entries of each hart that an XML sets")
     pm.add_argument("--svd", type=Path, help="the merged SVD (default: build/svd, made current)")
@@ -293,7 +295,8 @@ def gen_command(path: Path, args: argparse.Namespace, svd: Path) -> int:
     name = path.resolve().parent.name
     stamps = stamps_.Stamps(name, shown(path), stamps_.file_sha256(path), shown(xml), config.sha256,
                             args.generator_version or stamps_.generator_version(ROOT))
-    files = emit.outputs(d, config, xml_reader.svd_blocks(svd), stamps)
+    pac = pacread.read(args.pac or pacread.generated(ROOT))
+    files = emit.outputs(d, config, xml_reader.svd_blocks(svd), pac, stamps)
     out = args.out or ROOT / "build" / "gen" / name
     status = errors.OK
     for rel, text in files.items():

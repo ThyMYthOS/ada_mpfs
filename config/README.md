@@ -952,6 +952,8 @@ python3 config/gen/mpfs_gen gen --check systems/amp_c/system.yaml  # compare
 
 | File | Content |
 |---|---|
+| `hw/hw_init.json` | The register values of `./x hw initialize --system` and `--values` ([below](#the-values-of-x-hw-initialize)): per register of `MPFS_Config` that comes from the XML its section and name of the XML, the register of `MPFS_Registers`, the address and the value written; the known defects of the configurator in them, the design, the inputs and `System_Hash`. Canonical like `system.json`, the registers by name. |
+| `mpfs_config.ads`, `mpfs_config-<child>.ads` | `MPFS_Config` ([below](#mpfs_config)): the register values of the MSS as aggregates of the register package `MPFS_Registers`, one child per group (`Clocks`, `PLL`, `IO`, `L2`, `APB`, `SGMII_Off`, `General`), and the hash stamps in the root. `Preelaborate`. |
 | `system.json` | The check input of the [independent checker](#independent-checker-of-the-pmp) with every key of it unchanged, and the inputs (file and SHA-256 of the XML and of `system.yaml`), the name and board of the system, the clocks (a rate that is not a whole number of Hz as `numerator` and `denominator`), `APBBUS_CR`, `RAM_SHUTDOWN_CR` with the blocks it shuts down, the direct GPIO lines, the channels, the boot sources, the split of the L2 and the reason of an override, whether the PMP is applied, and per partition its profile, mask, `CPU_To_Hart`, console, AMP context, stacks, PLIC sources, contexts and local interrupts and the release masks of `SUBBLK_CLOCK_CR` and `SOFT_RESET_CR`. Canonical like the check input. |
 | `<partition>/mpfs_partition.ads` | `MPFS_Partition` in the [format of the standalone path](#the-package), with the windows of the system, and the sections only a system has: `System` (`CPU_Count`, `CPU_To_Hart`, `Privilege_User`, `Monitor`, `Context`), `Channels` (origin, length and doorbell of each channel the partition is an end of), `Peripherals` (base and length of each block at the address `APBBUS_CR` gives it, the release masks, `Owns`), `Interrupts` (the PLIC sources, the PLIC contexts of its harts, the local interrupts), `PMP` (the unlocked entries of each hart for a prod system; none for dev) and `Stamps`. |
 | `<partition>/mpfs_partition.defsyms` | The [link symbols](#the-link-symbols), with the windows of the partition. |
@@ -967,5 +969,45 @@ nearest 64th).
 of `system.json`. The version is not part of `system.json`, so `System_Hash` names the system, not the tool that
 wrote it. The same inputs and version give the same bytes in every file.
 
-Not written yet: the MSS configuration (`MPFS_Config`), the system map, the boot table, the table of read-back
-registers, the report and the initialisation values of `./x hw initialize`.
+### MPFS_Config
+
+`gen` reads the register package of the PAC (`libs/mpfs_pac/src/generated`, which must have the hash of
+`libs/mpfs_pac/MPFS_Registers.sha256`: `./x pac ensure`; `--pac DIR` names another) with
+`tools/gen_ada/pacread.py` and writes each register as a constant of its type in the package. A register of the
+XML goes to the register of the SVD that the reader checks its layout against, except for the blocks the XML
+describes with the layout of another one: the MSS PLL (`mss_clocks/mss_pll`, written to `IOSCB_PLL_MSS`) and the
+clock multiplexers (`mss_cfm` to `IOSCB_CFM_MSS`, `sgmii_cfm` to `IOSCB_CFM_SGMII`, its `REFCLKMUX` to `RFCKMUX`),
+as `mss_pll.c` writes them.
+
+| Child | Registers |
+|---|---|
+| `APB` | `APBBUS_CR` |
+| `Clocks` | `mss_clocks/mss_sys` (`CLOCK_CONFIG_CR`, `RTC_CLOCK_CR`, `ENVM_CR`), `mss_cfm`, `sgmii_cfm` |
+| `General` | `GPIO_CR` and `RAM_SHUTDOWN_CR` of the derived system |
+| `IO` | `mss_io/io_mux`: `IOMUX0_CR` to `IOMUX6_CR`, the bank and IO configurations, `GPIO_INTERRUPT_FAB_CR` |
+| `L2` | `WAY_ENABLE` of the split of the derived system (the override of `system.yaml` included) and the way mask of each master of the XML |
+| `PLL` | `mss_clocks/mss_pll` |
+| `SGMII_Off` | `mss_sgmii/tip`, the registers of the SGMII block that `mss_sgmii.c` writes |
+
+A register of the XML sets the components that hold its RW fields to the bits of the value of the reader (the
+rule of Microchip's generator); every other component is named with the default of the package. The defaults are
+written out because GNAT 15 initialises a constant of a `Volatile_Full_Access` type from an aggregate with
+`others => <>` at elaboration time, from a complete one statically; a field of equal parts (an unchecked union)
+is qualified with its type for the same reason. A child has `pragma Restrictions (No_Elaboration_Code)` unless it
+holds a register with such a field that does not start and end on a byte boundary (`APBBUS_CR`,
+`RAM_SHUTDOWN_CR`), which GNAT builds at elaboration time whatever the aggregate looks like; the child then says so
+in a comment. Not in `MPFS_Config`: what the configurator keeps for the software only (the clock rates, the PMP and
+MPU tables, `CONFIGURED_PERIPHERALS`), `IMIRROR_TRIM` (no register of the package; `mss_pll.c` does not write it),
+`mss_io/io_mux_alt`, the DDR, and the bus error unit, whose values no input gives.
+
+### The values of `./x hw initialize`
+
+`hw/hw_init.json` has every register of `MPFS_Config` that comes from the XML, with the value that the boot
+software writes: the value of `MPFS_Config`, except `SGMII_MODE`, which `setup_sgmii_rpc_per_config()` of
+`mss_sgmii.c` writes with `REG_CDR_MOVE_STEP` (bit 22) cleared (`emit/hw_init.py` has the rule, `hw/mss_init.py`
+the same one). `./x hw initialize --system <sys>` reads `build/gen/<sys>/hw/hw_init.json`, `--values FILE` such a
+file, and the sequence of `hw/mss_init.py` takes its values from it instead of reading the XML; the steps are the
+same (`tests/host/gen`). The file must come from the XML as it is: one whose XML has another SHA-256 now is
+refused. There is no default board ([hw/README.md](../hw/README.md), "Initialize").
+
+Not written yet: the system map, the boot table, the table of read-back registers and the report.
