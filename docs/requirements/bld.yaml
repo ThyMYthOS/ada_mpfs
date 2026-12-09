@@ -21,3 +21,19 @@ requirements:
       ./x metrics verify fails on a deviation or on an image without a row.
     tsf: false
     source: tools/metrics.sh
+  - id: BLD-004
+    text: >-
+      An application in a folder of its own outside the repository is built, and run under QEMU and
+      on the board, with tools/bin/mpfs-ada, which finds the SDK through ADA_MPFS_SDK (else its own
+      location) and builds the folder as ./x build builds an example (the runtime variant, the
+      partition data, example.conf); the output goes to the folder of the application, and the build
+      writes nothing into the repository but the shared caches in build/.
+    tsf: false
+    source: tools/bin/mpfs-ada
+  - id: BLD-005
+    text: >-
+      mpfs-ada init scaffolds a project whose app.gpr reaches the runtime and the libraries by name
+      through GPR_PROJECT_PATH and names no folder of the SDK, and the image of such a project does
+      not depend on the folder the project is in.
+    tsf: false
+    source: tools/bin/mpfs-ada
