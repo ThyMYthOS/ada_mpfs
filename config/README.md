@@ -19,7 +19,8 @@ system ([emitted files](#emitted-files)).
 
 ### The two files
 
-`./x build` runs the tool with the parameters of the build and writes, to `build/partition/<example>-<hart>/`:
+`./x build` runs the tool with the parameters of the build and writes, to `build/partition/<example>-<hart>/`
+(`mpfs-ada build`, for a project outside the repository: to `obj-partition/<project>-<hart>/` of the project):
 
 | File | Content |
 |---|---|

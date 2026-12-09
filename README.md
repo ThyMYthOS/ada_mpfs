@@ -21,6 +21,31 @@ other projects) and, in an interactive bash or zsh, loads the tab completion for
 `export.sh`: it finds the pinned tools by itself. `./x toolchain check` reports a pinned tool that is
 installed but not first on `PATH` as an error, which is the sign that `export.sh` was not sourced.
 
+### Your own application, outside the repository
+
+The repository is the SDK; an application can live in a folder of its own anywhere on disk. `export.sh`
+puts the launcher `mpfs-ada` on `PATH`; it builds and runs the project in the current folder (or the one
+of `-C DIR`):
+
+```sh
+. /path/to/ada_mpfs/export.sh   # once per shell
+mkdir ~/hello && cd ~/hello
+mpfs-ada init                   # app.gpr, src/main.adb, example.conf, .gitignore
+mpfs-ada build                  # bin-e51/main.elf; --hart u54 for bin-u54/main.elf
+mpfs-ada qemu                   # run it under QEMU (--hart N: 0 the E51, 1-4 a U54)
+mpfs-ada hw run --hart 1        # build and run it on the Icicle Kit (the options of ./x hw run)
+```
+
+A project is a folder with an `app.gpr` and, optionally, an `example.conf`; both follow the conventions of
+the examples ([examples/STYLE.md](examples/STYLE.md)), and `mpfs-ada build` takes the options of `./x build`.
+The `app.gpr` that `init` writes withs `mpfs_rts.gpr`, `mpfs_link.gpr` and `mpfs_pac.gpr` by name, which
+`GPR_PROJECT_PATH` resolves, and names no folder of the SDK; its `example.conf` links the `light` runtime and
+puts the console of every hart on MMUART0, the port that QEMU shows. The images and the partition data
+(`obj-partition/`) go to the project folder; the runtime variants (`build/rts`, `MPFS_RTS_ROOT` moves them)
+and the library of the PAC are caches in `build/` of the SDK that all projects share. The image does not
+depend on the folder the project is in. `mpfs-ada help` lists the commands (`init`, `build`, `clean`, `mem`,
+`stack`, `qemu`, `hw run`, `hw debug`). Without `export.sh`, `mpfs-ada` finds the SDK by its own location.
+
 - Layout: every directory has a `README.md` (purpose, license; a directory that holds nothing yet says so).
 - Contributing and conventions: [CONTRIBUTING.md](CONTRIBUTING.md).
 - Licensing: [LICENSE](LICENSE), [NOTICE](NOTICE), [PROVENANCE.md](PROVENANCE.md); texts in `LICENSES/`.
@@ -74,6 +99,8 @@ Both gates are tripwires: they report only what a change introduces, and neither
 
 - **`./x`**: the in-repo dispatcher. `x help` lists every verb, `x list` the examples; tab completion comes with
   `export.sh`.
+- **`mpfs-ada`**: the launcher for an application outside the repository (see
+  [above](#your-own-application-outside-the-repository)).
 - **`./x test`**: `host` (the suites of the tools), `lib` (every library for E51 and U54, warnings fail),
   `examples`, `negative`, `metrics`, `qemu` and `renode`. This is what CI runs.
 - **`./x hw`**: `bootmode`, `openocd`, `run`, `probe`, `monitor` and `reset` against an Icicle Kit; setup and the
@@ -97,7 +124,7 @@ config/, systems/   partition data of an image (config/gen/standalone.py); syste
 book/, ide/         handbook and editor support (later)
 docs/      coding standard, requirements, assurance, lab notes
 tools/     toolchain pin, ./x helpers, headers, trace, proof, analyzer baselines
-x, export.sh        the dispatcher and the environment
+x, export.sh        the dispatcher and the environment (tools/bin/mpfs-ada: the launcher for own projects)
 ```
 
 ## Prerequisites

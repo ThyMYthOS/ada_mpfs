@@ -50,6 +50,7 @@ Every imported file or directory is listed here. `tools/headers.py check` fails 
 | `svd/schema/CMSIS-SVD.xsd` | ARM-software/CMSIS_5 `CMSIS/Utilities/CMSIS-SVD.xsd` @ 55b1983 (schema revision 1.3.9) | Apache-2.0 | unchanged | 2026-10-09 |
 | `tests/host/rts_heap/host/src/allocator_test.adb` | rowsail/ada_esp32s3 `examples/common/bare/boot/test/allocator_test.adb` and `heap_stress.adb` @ d75142d | Apache-2.0 | adapted (only the TLSF allocator, `Host_Report`, a content for every block of the stress, the cases of a 64-bit target: a request above `Max_Alloc`, size classes up to 16 MiB, the header of a block; the first-fit allocator of the original is not part of this repository) | 2026-11-05 |
 | `tools/analyze.sh` | rowsail/ada_esp32s3 `x` (`cmd_analyze` and its rule sets) @ d75142d | Apache-2.0 | adapted | 2026-10-12 |
+| `tools/bin/mpfs-ada` | rowsail/ada_esp32s3 `tools/bin/esp32-ada` @ d75142d | Apache-2.0 | adapted (the SDK from `ADA_MPFS_SDK`, `x` sourced for its functions, the project in the current folder or `-C DIR`; the commands and the scaffold of `init` are those of this repository) | 2026-12-09 |
 | `tools/mpfs-env.sh` | rowsail/ada_esp32s3 `tools/sdk-env.sh` @ d75142d | Apache-2.0 | adapted | 2026-10-09 |
 | `tools/prove.sh` | rowsail/ada_esp32s3 `book/prove/prove.sh` @ d75142d | Apache-2.0 | adapted | 2026-10-12 |
 | `tools/stack_report/` | rowsail/ada_esp32s3 `tools/stack_report/` @ d75142d | Apache-2.0 | unchanged (SPDX header added) | 2026-10-12 |
