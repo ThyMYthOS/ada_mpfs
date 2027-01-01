@@ -87,6 +87,8 @@
 #    ./x completion [bash|zsh]         print the tab-completion script (see README)
 #
 #  <ex> is the directory name below examples/.  Every failure exits non-zero.
+#  An application in a folder of its own, outside the repository, is built with
+#  tools/bin/mpfs-ada (mpfs-ada help), which uses the functions of this file.
 
 set -euo pipefail
 #  BASH_SOURCE[0] (not $0) so ROOT is right when x is SOURCED as a library too.
@@ -460,11 +462,19 @@ list_dirs () {
   done | sort
 }
 
-#  conf_get <dir> <KEY> <default>
+#  The functions below that take an example (<e>) also take the absolute directory of a project
+#  outside examples/ (tools/bin/mpfs-ada): app.gpr and example.conf are found in that directory.
+#  ex_dir <e>: the directory of an example name, or the absolute directory as it is.
+ex_dir () {
+  case "$1" in /*) echo "$1" ;; *) echo "$EXROOT/$1" ;; esac
+}
+
+#  conf_get <e> <KEY> <default>
 conf_get () {
-  local v=""
-  if [ -f "$EXROOT/$1/example.conf" ]; then
-    v="$(sed -n "s/^$2=//p" "$EXROOT/$1/example.conf" | head -1)"
+  local v="" f
+  f="$(ex_dir "$1")/example.conf"
+  if [ -f "$f" ]; then
+    v="$(sed -n "s/^$2=//p" "$f" | head -1)"
   fi
   echo "${v:-$3}"
 }
@@ -582,10 +592,13 @@ toolchain_ready () {
 #  P_DEFSYMS as -Wl,--defsym= switches, separated by semicolons, for Mpfs_Link (mpfs_link.gpr).
 #  Arguments: example, runtime directory, profile, directory name below build/partition, then the
 #  options of the image that come after those of the build (the IMAGE_<main> of example.conf).
+#  The partition data of an example go to build/partition/<name> of the repository, those of a
+#  project to obj-partition/<name> of the project, where the clean of the project removes them.
 P_DEFSYMS=""; P_MEMORY=lim
 partition_prepare () {
   local e="$1" rts="$2" prof="$3" name="$4"; shift 4
   local dir="$ROOT/build/partition/$name" args
+  case "$e" in /*) dir="$e/obj-partition/$name" ;; esac
   args=(--hart "$B_HART" --profile "$prof" --memory "${B_MEMORY:-$(conf_get "$e" MEMORY lim)}")
   [ -z "${B_CONSOLE:-$(conf_get "$e" CONSOLE "")}" ] || args+=(--console "${B_CONSOLE:-$(conf_get "$e" CONSOLE "")}")
   P_MEMORY="${B_MEMORY:-$(conf_get "$e" MEMORY lim)}"
@@ -615,7 +628,8 @@ partition_prepare () {
 #  still gets through fails the build as well.
 B_ELF=""
 build_example () {
-  local e="$1"; shift
+  local e="$1" exdir; shift
+  exdir="$(ex_dir "$e")"
   parse_build_opts "$@"
   check_build_opts "$(conf_get "$e" HART e51)"
   toolchain_ready
@@ -633,9 +647,9 @@ build_example () {
     #  The partition of the image, and of each image of the example that has options of its own
     #  (IMAGE_<main>= in example.conf: Mpfs_Link reads MPFS_DEFSYMS_<main> for that main).
     local rts="${MPFS_RTS_ROOT:-$ROOT/build/rts}/$prof-$B_HART-cpus$cpus-$B_PRIV" name main opts
-    name="$e-$B_HART${B_HARTS:+-h$B_HARTS}"
-    if [ -f "$EXROOT/$e/example.conf" ]; then
-      for main in $(sed -n 's/^IMAGE_\([A-Za-z0-9_]*\)=.*/\1/p' "$EXROOT/$e/example.conf"); do
+    name="$(basename "$e")-$B_HART${B_HARTS:+-h$B_HARTS}"
+    if [ -f "$exdir/example.conf" ]; then
+      for main in $(sed -n 's/^IMAGE_\([A-Za-z0-9_]*\)=.*/\1/p' "$exdir/example.conf"); do
         opts="$(conf_get "$e" "IMAGE_$main" "")"
         # shellcheck disable=SC2086
         partition_prepare "$e" "$rts" "$prof" "$name-$main" $opts
@@ -647,14 +661,14 @@ build_example () {
   fi
   local log rc=0
   log="$(mktemp)"
-  if [ -f "$EXROOT/$e/build.sh" ]; then
+  if [ -f "$exdir/build.sh" ]; then
     #  The example builds itself (e.g. bare images that bind and link nothing of
     #  the runtime); the scenario variables arrive in the environment.
-    ( cd "$EXROOT/$e" && \
+    ( cd "$exdir" && \
       MPFS_HART="$B_HART" MPFS_PRIV="$B_PRIV" MPFS_PROFILE="$prof" MPFS_HARTS="$B_HARTS" \
       MPFS_CPUS="$cpus" bash build.sh ) >"$log" 2>&1 || rc=$?
   else
-    ( cd "$EXROOT/$e" && env ${envs[@]+"${envs[@]}"} gprbuild -p -P app.gpr \
+    ( cd "$exdir" && env ${envs[@]+"${envs[@]}"} gprbuild -p -P app.gpr \
           -XMPFS_HART="$B_HART" -XMPFS_PRIV="$B_PRIV" -XMPFS_PROFILE="$prof" \
           -XMPFS_CPUS="$cpus" ${B_HARTS:+-XMPFS_HARTS="$B_HARTS"} ) >"$log" 2>&1 || rc=$?
   fi
@@ -671,9 +685,9 @@ build_example () {
   #  bin-u54-h<N>/, next to the one of hart 1 (examples/interrupt_test); the others have bin-<hart>/.
   local bin="bin-$B_HART"
   case "$B_HARTS" in
-    2|3|4) [ -d "$EXROOT/$e/$bin-h$B_HARTS" ] && bin="$bin-h$B_HARTS" ;;
+    2|3|4) [ -d "$exdir/$bin-h$B_HARTS" ] && bin="$bin-h$B_HARTS" ;;
   esac
-  B_ELF="$(find "$EXROOT/$e/$bin" -maxdepth 1 -name '*.elf' 2>/dev/null | sort | head -1)"
+  B_ELF="$(find "$exdir/$bin" -maxdepth 1 -name '*.elf' 2>/dev/null | sort | head -1)"
   [ -n "$B_ELF" ] || die "build of $e produced no $bin/*.elf (see examples/STYLE.md)"
 }
 
@@ -722,9 +736,20 @@ cmd_clean () {
   if [ -n "${1:-}" ]; then dirs="$(resolve "$1")"; else dirs="$(list_dirs)"; fi
   for d in $dirs; do
     [ -n "$d" ] || continue
-    find "$EXROOT/$d" -maxdepth 1 \( -name 'obj-*' -o -name 'bin-*' \) -exec rm -r {} +
+    clean_example "$d"
     echo "x: cleaned examples/$d"
   done
+}
+
+#  The build output of one example or project: obj-* (with the partition data of a project in
+#  obj-partition) and bin-*.
+clean_example () {
+  find "$(ex_dir "$1")" -maxdepth 1 \( -name 'obj-*' -o -name 'bin-*' \) -exec rm -r {} +
+}
+
+#  How to build <e> by hand, for the messages: ./x build for an example, mpfs-ada build for a project.
+build_hint () {
+  case "$1" in /*) echo "mpfs-ada build" ;; *) echo "./x build $1" ;; esac
 }
 
 # -- new ----------------------------------------------------------------------
@@ -822,8 +847,13 @@ EOF
 
 # -- qemu ---------------------------------------------------------------------
 cmd_qemu () {
-  local e n="" timeout="${QEMU_TIMEOUT:-20}" opts=()
+  local e
   e="$(resolve "${1:-}")"; shift || true
+  qemu_example "$e" "$@"
+}
+
+qemu_example () {
+  local e="$1" n="" timeout="${QEMU_TIMEOUT:-20}" opts=(); shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --hart) [ $# -ge 2 ] || die "--hart needs a value"; n="$2"; shift 2 ;;
@@ -851,8 +881,13 @@ cmd_qemu () {
 #  Loaded section sizes per memory region (region windows: the MPFS memory map
   #  as used by the linker scripts; addresses are decimal because mawk has no hex).
 cmd_mem () {
-  local e hart=""
+  local e
   e="$(resolve "${1:-}")"; shift || true
+  mem_example "$e" "$@"
+}
+
+mem_example () {
+  local e="$1" hart=""; shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --hart) [ $# -ge 2 ] || die "--hart needs a value"; hart="$2"; shift 2 ;;
@@ -863,9 +898,9 @@ cmd_mem () {
   valid_hart "$hart"
   toolchain_ready
   local elf
-  elf="$(find "$EXROOT/$e/bin-$hart" -maxdepth 1 -name '*.elf' 2>/dev/null | sort | head -1)"
-  [ -n "$elf" ] || die "no ELF for $e/$hart; build it first (./x build $e --hart $hart)"
-  echo "== Loaded sections of $e ($hart), by region =="
+  elf="$(find "$(ex_dir "$e")/bin-$hart" -maxdepth 1 -name '*.elf' 2>/dev/null | sort | head -1)"
+  [ -n "$elf" ] || die "no ELF for $(basename "$e")/$hart; build it first ($(build_hint "$e") --hart $hart)"
+  echo "== Loaded sections of $(basename "$e") ($hart), by region =="
   riscv64-elf-size -A "$elf" | awk '
     function region(a) {
       if (a >= 539033600 && a < 539164672) return "envm"
@@ -896,8 +931,13 @@ cmd_mem () {
 #  (a normal build is byte-identical). The analyser is a native Ada host tool,
 #  tools/stack_report, built on demand; the build is incremental.
 cmd_stack () {
-  local e hart="" top=12 log rc=0
+  local e
   e="$(resolve "${1:-}")"; shift || true
+  stack_example "$e" "$@"
+}
+
+stack_example () {
+  local e="$1" hart="" top=12 log rc=0; shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --hart) [ $# -ge 2 ] || die "--hart needs a value"; hart="$2"; shift 2 ;;
@@ -912,14 +952,14 @@ cmd_stack () {
   log="$(mktemp)"
   gprbuild -q -P "$ROOT/tools/stack_report/stack_report.gpr" >"$log" 2>&1 \
     || { cat "$log" >&2; rm -f "$log"; die "could not build tools/stack_report (needs the native GNAT toolchain)"; }
-  echo "x: stack analysis build of $e ($hart) with STACK_ANALYSIS=1 (forces a rebuild)..." >&2
-  cmd_clean "$e" >/dev/null
+  echo "x: stack analysis build of $(basename "$e") ($hart) with STACK_ANALYSIS=1 (forces a rebuild)..." >&2
+  clean_example "$e"
   ( export STACK_ANALYSIS=1; build_example "$e" --hart "$hart" ) >"$log" 2>&1 \
-    || { cat "$log" >&2; rm -f "$log"; die "analysis build failed (try: STACK_ANALYSIS=1 ./x build $e --hart $hart)"; }
+    || { cat "$log" >&2; rm -f "$log"; die "analysis build failed (try: STACK_ANALYSIS=1 $(build_hint "$e") --hart $hart)"; }
   rm -f "$log"
-  "$ROOT/tools/stack_report/stack_report" "$EXROOT/$e/obj-$hart" --top "$top" || rc=$?
+  "$ROOT/tools/stack_report/stack_report" "$(ex_dir "$e")/obj-$hart" --top "$top" || rc=$?
   #  Leave no analysis objects behind: the next build is the normal one.
-  cmd_clean "$e" >/dev/null
+  clean_example "$e"
   [ $rc -eq 0 ] || die "stack_report failed (exit $rc)"
 }
 

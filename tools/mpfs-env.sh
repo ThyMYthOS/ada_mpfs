@@ -49,6 +49,21 @@ mpfs_opt_prefix () {
     printf '%s/%s-%s\n' "$MPFS_TOOLS_PREFIX" "$1" "$2"
 }
 
+# Put the runtime and the libraries of the SDK in $1 on GPR_PROJECT_PATH (idempotent), so that
+# gprbuild and the Ada Language Server resolve `with "mpfs_rts.gpr"`, `with "mpfs_pac.gpr"` and the
+# others by name (export.sh, tools/bin/mpfs-ada).
+mpfs_gpr_project_path () {
+    local d
+    for d in "$1/crates/mpfs_rts" "$1"/libs/*/; do
+        d="${d%/}"; [ -d "$d" ] || continue
+        case ":${GPR_PROJECT_PATH:-}:" in
+            *":$d:"*) ;;
+            *) GPR_PROJECT_PATH="$d${GPR_PROJECT_PATH:+:$GPR_PROJECT_PATH}" ;;
+        esac
+    done
+    export GPR_PROJECT_PATH
+}
+
 # Put the pinned gprbuild, cross GNAT and native GNAT on PATH (idempotent).
 # Returns 1 and names what is missing if a pinned version is not installed.
 mpfs_toolchain_on_path () {

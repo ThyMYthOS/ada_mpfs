@@ -1,0 +1,213 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Manuel Stahl <thymythos@googlemail.com>
+# SPDX-License-Identifier: Apache-2.0
+# Derived from rowsail/ada_esp32s3 tools/bin/esp32-ada @ d75142d (Apache-2.0); modified for PolarFire SoC.
+#
+#  mpfs-ada -- build and run an Ada application for the PolarFire SoC that lives
+#  in a folder of its own, outside the ada_mpfs repository (the SDK).
+#
+#  Set-up, once per shell:  . /path/to/ada_mpfs/export.sh   (ADA_MPFS_SDK, PATH, GPR_PROJECT_PATH)
+#
+#  Usage (in a project folder, or with -C DIR before the command):
+#    mpfs-ada init [DIR]          scaffold a project in DIR (default: the current folder)
+#    mpfs-ada build [OPTIONS]     build the image(s); the options of ./x build (-P PROFILE,
+#                                 --hart e51|u54, --harts N, --console ..., -- OPTION...)
+#    mpfs-ada clean               remove the build output (obj-*, bin-*)
+#    mpfs-ada mem [--hart e51|u54]               section sizes per memory region
+#    mpfs-ada stack [--hart e51|u54] [--top N]   static stack analysis
+#    mpfs-ada qemu [--hart N]     build and run under QEMU (N = 0 the E51, 1-4 a U54)
+#    mpfs-ada hw run [--hart N] [OPTIONS]    build and run on the board (the options of ./x hw run)
+#    mpfs-ada hw debug [--hart N] [OPTIONS]  build and debug on the board (the options of ./x hw debug)
+#    mpfs-ada help                this text
+#
+#  A project is a folder with app.gpr (the build contract of examples/STYLE.md of the SDK) and,
+#  optionally, example.conf (the settings of ./x build: HART, RUNTIME, PROFILE, CONSOLE, ...).
+#  The output goes to the project folder (obj-<hart>/, bin-<hart>/, the partition data in
+#  obj-partition/); the runtime variants and the library of the PAC are caches that all
+#  projects share, in build/ of the SDK (MPFS_RTS_ROOT moves the runtime variants).
+#
+#  @req BLD-004, BLD-005
+
+set -euo pipefail
+
+die () { echo "mpfs-ada: $*" >&2; exit 1; }
+
+#  The SDK: $ADA_MPFS_SDK (export.sh), else the repository this script is in (tools/bin/..).
+SDK="${ADA_MPFS_SDK:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+[ -f "$SDK/x" ] && [ -f "$SDK/tools/mpfs-env.sh" ] \
+  || die "no ada_mpfs SDK in $SDK (source the export.sh of the SDK, or set ADA_MPFS_SDK)"
+
+#  The functions of x (build_example, qemu_example, ...); its dispatch runs only when it is executed.
+# shellcheck source=../../x
+. "$SDK/x"
+die () { echo "mpfs-ada: $*" >&2; exit 1; }   # x defined its own
+# shellcheck source=../mpfs-env.sh
+. "$SDK/tools/mpfs-env.sh"
+mpfs_gpr_project_path "$SDK"   # also without export.sh
+
+#  The project: the current folder, which must hold an app.gpr.
+proj_dir () {
+  [ -f app.gpr ] || die "no app.gpr in $(pwd): not a project (cd into one, use -C DIR, or 'mpfs-ada init')"
+  pwd -P
+}
+
+#  Writes the files of a new project into $1; refuses a folder that has an app.gpr.
+do_init () {
+  local dir="${1:-.}" name
+  [ $# -le 1 ] || die "usage: mpfs-ada init [DIR]"
+  mkdir -p "$dir" || die "cannot create $dir"
+  dir="$(cd "$dir" && pwd -P)"
+  name="$(basename "$dir")"
+  [ ! -e "$dir/app.gpr" ] || die "$dir has an app.gpr already (nothing written)"
+  [ ! -e "$dir/src/main.adb" ] || die "$dir has a src/main.adb already (nothing written)"
+  mkdir -p "$dir/src"
+
+  cat > "$dir/app.gpr" <<'EOF'
+--  An application for the PolarFire SoC, built with the ada_mpfs SDK: mpfs-ada build.
+--
+--  The runtime and the libraries are found by name through GPR_PROJECT_PATH, which the
+--  export.sh of the SDK sets (and mpfs-ada too); nothing here names the folder of the SDK.
+--  The scenario variables (MPFS_HART, MPFS_PROFILE, ...) and the partition data come from
+--  mpfs-ada build and example.conf; the build contract is examples/STYLE.md of the SDK.
+
+with "mpfs_rts.gpr";
+with "mpfs_link.gpr";
+with "mpfs_pac.gpr";
+
+project App is
+   Hart := Mpfs_Rts.Hart;
+
+   --  STACK_ANALYSIS=1 (mpfs-ada stack) makes the compiler also write the stack
+   --  usage (.su) and the call graph (.ci) of every unit. The code is the same.
+   type Switch is ("0", "1");
+   Stack_Analysis : Switch := external ("STACK_ANALYSIS", "0");
+   Analysis := ();
+   case Stack_Analysis is
+      when "1" => Analysis := ("-fstack-usage", "-fcallgraph-info=su,da");
+      when "0" => null;
+   end case;
+
+   --  The folders of the project and of the SDK do not reach the image: the paths
+   --  the compiler records are relative to them, and the switches are not recorded.
+   Sdk_Root := external ("ADA_MPFS_SDK", "");
+   Repro_Switches :=
+     ("-gno-record-gcc-switches",
+      "-ffile-prefix-map=" & Project'Project_Dir & "=./");
+   case Sdk_Root is
+      when ""     => null;
+      when others =>
+         Repro_Switches := Repro_Switches
+           & ("-ffile-prefix-map=" & Sdk_Root & "=.");
+   end case;
+
+   for Languages use ("Ada");
+   for Target use Mpfs_Rts.Target;
+   for Runtime ("Ada") use Mpfs_Rts.Runtime_Path;
+   for Source_Dirs use ("src");
+   for Object_Dir use "obj-" & Hart;
+   for Exec_Dir use "bin-" & Hart;
+   for Main use ("main.adb");
+
+   package Builder is
+      for Executable_Suffix use ".elf";
+   end Builder;
+
+   package Compiler is
+      for Default_Switches ("Ada") use
+        ("-O2", "-g", "-gnat2022", "-gnatwa", "-gnatwe", "-gnaty",
+         "-ffunction-sections", "-fdata-sections") & Analysis & Repro_Switches;
+   end Compiler;
+
+   package Linker is
+      for Default_Switches ("Ada") use Mpfs_Link.Switches;
+   end Linker;
+end App;
+EOF
+
+  cat > "$dir/src/main.adb" <<EOF
+--  $name: prints a line on the console of the runtime and ends.
+
+with GNAT.IO;
+
+procedure Main is
+begin
+   GNAT.IO.Put_Line ("Hello from Ada on the PolarFire SoC");
+end Main;
+EOF
+
+  cat > "$dir/example.conf" <<'EOF'
+# The settings of mpfs-ada build for this project, KEY=value (examples/STYLE.md of the SDK).
+# The hart class of a build without --hart: e51 or u54.
+HART=e51
+# Linked with a runtime variant of the SDK (crates/mpfs_rts), in this profile without -P:
+# light, light-tasking or embedded.
+RUNTIME=mpfs_rts
+PROFILE=light
+# The console of every hart is MMUART0, the port that QEMU shows (mpfs-ada qemu) and the
+# first serial port of the Icicle Kit. Without this line it is the MMUART of the hart
+# (MMUART1 for U54 hart 1).
+CONSOLE=mmuart0
+EOF
+
+  cat > "$dir/.gitignore" <<'EOF'
+/obj-*/
+/bin-*/
+EOF
+
+  echo "mpfs-ada: created the project $name in $dir"
+  echo "   edit:   src/main.adb, app.gpr, example.conf"
+  echo "   build:  mpfs-ada build [--hart e51|u54]"
+  echo "   run:    mpfs-ada qemu [--hart N], or mpfs-ada hw run [--hart N] on the board"
+}
+
+#  do_hw <project> run|debug [--hart N] [options of the tool]: builds the image of hart N (default: the HART of
+#  example.conf, hart 0 for the E51, hart 1 for the U54) and hands its ELF to tools/hw.sh.
+do_hw () {
+  local p="$1" verb="${2:-}" hart="" rest=() build
+  case "$verb" in
+    run|debug) shift 2 ;;
+    *) die "usage: mpfs-ada hw run|debug [--hart N] [options of ./x hw run|debug]" ;;
+  esac
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --hart) [ $# -ge 2 ] || die "--hart needs a value"; hart="$2"; shift 2 ;;
+      --) rest+=("$@"); break ;;
+      *) rest+=("$1"); shift ;;
+    esac
+  done
+  if [ -z "$hart" ]; then
+    case "$(conf_get "$p" HART e51)" in e51) hart=0 ;; u54) hart=1 ;; *) die "invalid HART in $p/example.conf" ;; esac
+  fi
+  case "$hart" in
+    0)     build=(--hart e51) ;;
+    [1-4]) build=(--hart u54 --harts "$hart") ;;
+    *)     die "invalid --hart '$hart' (0 = E51, 1-4 = U54)" ;;
+  esac
+  build_example "$p" "${build[@]}"
+  delegate tools/hw.sh "$verb" "$B_ELF" --hart "$hart" ${rest[@]+"${rest[@]}"}
+}
+
+#  -C DIR: as if started in DIR.
+if [ "${1:-}" = -C ]; then
+  [ $# -ge 2 ] || die "usage: mpfs-ada -C DIR <command> ..."
+  cd "$2" || die "no such folder: $2"
+  shift 2
+fi
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  build|clean|mem|stack|qemu|hw) p="$(proj_dir)" ;;
+esac
+case "$cmd" in
+  init)   do_init "$@" ;;
+  build)  build_example "$p" "$@"; echo "mpfs-ada: built ${B_ELF#"$p"/}" ;;
+  clean)  [ $# -eq 0 ] || die "usage: mpfs-ada clean"
+          clean_example "$p"; echo "mpfs-ada: cleaned $p" ;;
+  mem)    mem_example "$p" "$@" ;;
+  stack)  stack_example "$p" "$@" ;;
+  qemu)   qemu_example "$p" "$@" ;;
+  hw)     do_hw "$p" "$@" ;;
+  ""|-h|--help|help)
+          awk '/^#  mpfs-ada --/ {p=1} p && !/^#/ {exit} p && !/@req/ {sub(/^# {0,2}/, ""); print}' "${BASH_SOURCE[0]}" ;;
+  *) die "unknown command '$cmd' (try 'mpfs-ada help')" ;;
+esac

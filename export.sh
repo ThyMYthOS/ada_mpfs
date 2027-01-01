@@ -6,7 +6,8 @@
 #
 #     . /path/to/ada_mpfs/export.sh
 #
-# Exports ADA_MPFS_SDK (the repository root), puts tools/bin (so `x` runs from any directory) and the pinned
+# Exports ADA_MPFS_SDK (the repository root), puts tools/bin (so `x` and `mpfs-ada`, the launcher for an
+# application outside the repository, run from any directory) and the pinned
 # toolchains on PATH and the runtime and library projects on GPR_PROJECT_PATH, so
 # gprbuild and the Ada Language Server resolve `with "mpfs_pac.gpr"` and friends.
 # In an interactive bash or zsh it also loads the tab completion for ./x
@@ -29,14 +30,7 @@ esac
 . "$ADA_MPFS_SDK/tools/mpfs-env.sh"
 mpfs_toolchain_on_path || echo "warning: pinned toolchain missing; run './x toolchain install'" >&2
 
-for __gpp in "$ADA_MPFS_SDK/crates/mpfs_rts" "$ADA_MPFS_SDK"/libs/*/; do
-  __gpp="${__gpp%/}"; [ -d "$__gpp" ] || continue
-  case ":${GPR_PROJECT_PATH:-}:" in
-    *":$__gpp:"*) ;;
-    *) GPR_PROJECT_PATH="$__gpp${GPR_PROJECT_PATH:+:$GPR_PROJECT_PATH}"; export GPR_PROJECT_PATH ;;
-  esac
-done
-unset __gpp
+mpfs_gpr_project_path "$ADA_MPFS_SDK"
 
 case "$-" in
   *i*)
